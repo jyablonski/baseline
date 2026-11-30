@@ -207,6 +207,15 @@ test("a loosely spelled player slug redirects to the canonical one", async ({ re
   expect(response.headers().location).toBe(`${SABONIS}?season=2025-26`);
 });
 
+test("a plain spelling of an accented name redirects to the accented address", async ({
+  request,
+}) => {
+  const response = await request.get("/players/nikola-jokic?tab=log", { maxRedirects: 0 });
+  expect(response.status()).toBe(308);
+  // Percent-encoded: a raw "ć" is not a valid Location header.
+  expect(response.headers().location).toBe("/players/nikola-joki%C4%87?tab=log");
+});
+
 test("a missing player is a real 404", async ({ page }) => {
   const response = await page.goto("/players/nobody");
   expect(response?.status()).toBe(404);

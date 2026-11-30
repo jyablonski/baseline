@@ -6,6 +6,7 @@ import {
   isNavActive,
   PRIMARY_NAV,
   resolveSeason,
+  foldSlug,
   slugifyName,
   toSearchParams,
   withQuery,
@@ -68,6 +69,12 @@ describe("nav", () => {
     expect(decodeRouteSlug("stephen-curry")).toBe("stephen-curry");
     // Not a valid escape: left as written instead of throwing.
     expect(decodeRouteSlug("100%")).toBe("100%");
+  });
+
+  it("folds a slug's accents for matching a plain spelling", () => {
+    expect(foldSlug(slugifyName("Nikola Jokić"))).toBe("nikola-jokic");
+    expect(foldSlug(slugifyName("Luka Dončić"))).toBe("luka-doncic");
+    expect(foldSlug("stephen-curry")).toBe("stephen-curry");
   });
 
   it("appends season to links", () => {

@@ -130,6 +130,16 @@ describe("loadPlayer", () => {
     ]);
   });
 
+  it("finds an accented name from its plain spelling, at the accented address", async () => {
+    const jokic = { player_id: "p-9", full_name: "Nikola Jokić" };
+    routes[search("jokic")] = page([jokic]);
+    routes["/api/v1/players/p-9"] = [200, { data: jokic }];
+    await expect(loadPlayer("nikola-jokic")).resolves.toMatchObject({
+      kind: "found",
+      path: "/players/nikola-jokić",
+    });
+  });
+
   it("is missing when nobody has the name or the player is gone", async () => {
     routes[search("nobody")] = page([]);
     await expect(loadPlayer("nobody")).resolves.toEqual({ kind: "missing" });

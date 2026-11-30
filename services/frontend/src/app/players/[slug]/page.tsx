@@ -31,7 +31,8 @@ export default async function PlayerPage(props: PageProps<"/players/[slug]">) {
   if (loaded.kind === "missing") notFound();
   // A slug that only matches loosely ("Stephen-Curry") goes to the canonical one.
   if (loaded.path && `/players/${routeSlug}` !== loaded.path) {
-    permanentRedirect(withQuery(loaded.path, params));
+    // Next sends the target as is, and a raw "ć" is not a valid Location header.
+    permanentRedirect(withQuery(encodeURI(loaded.path), params));
   }
   return (
     <HydrationBoundary state={loaded.kind === "found" ? loaded.seeded : undefined}>

@@ -33,7 +33,8 @@ export default async function TeamPage(props: PageProps<"/teams/[slug]">) {
   if (loaded.kind === "missing") notFound();
   // "gsw" and other spellings go to the full-name slug, keeping the query.
   if (loaded.path && `/teams/${routeSlug}` !== loaded.path) {
-    permanentRedirect(withQuery(loaded.path, params));
+    // Next sends the target as is, and a raw "ć" is not a valid Location header.
+    permanentRedirect(withQuery(encodeURI(loaded.path), params));
   }
   return (
     <HydrationBoundary state={loaded.kind === "found" ? loaded.seeded : undefined}>

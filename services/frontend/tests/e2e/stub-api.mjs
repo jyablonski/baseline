@@ -167,6 +167,13 @@ const SABONIS_DETAIL = {
   seasons_played: 1,
 };
 
+// Only resolved, never opened: the redirect to an accented address is the test.
+const JOKIC = {
+  player_id: "00000000-0000-4000-8000-000000000602",
+  full_name: "Nikola Jokić",
+  is_active: true,
+};
+
 const page = (data) => [200, { data, meta: { total: data.length, limit: 100, offset: 0 } }];
 
 // The sitemap's lists: one final, and the server game as the one still to play.
@@ -184,6 +191,7 @@ function serverApi(path, search) {
     // findPlayerBySlug searches the slug's last name.
     if (search.get("search") === "sabonis") return page([SABONIS]);
     if (search.get("search") === "nobody") return page([]);
+    if (search.get("search") === "jokic") return page([JOKIC]);
     if (search.get("active") === "true" && !search.has("search")) return page([SABONIS]);
   }
   if (path === "/games") return page([SITEMAP_FINAL]);

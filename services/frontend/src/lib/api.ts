@@ -61,7 +61,7 @@ import type {
   TeamSummary,
   WarehouseStatus,
 } from "@/lib/types";
-import { slugifyName } from "@/lib/nav";
+import { foldSlug, slugifyName } from "@/lib/nav";
 
 /**
  * The browser calls the public origin. A server render goes straight to the
@@ -267,6 +267,8 @@ async function searchPlayers(
 
 async function findPlayerBySlug(slug: string, init?: RequestInit) {
   const normalizedSlug = slugifyName(slug);
+  // Unaccented spellings match too; the API search already folds accents.
+  const target = foldSlug(normalizedSlug);
   const suffixes = new Set(["jr", "sr", "ii", "iii", "iv"]);
   const searchTokens = normalizedSlug
     .split("-")
@@ -280,7 +282,7 @@ async function findPlayerBySlug(slug: string, init?: RequestInit) {
   while (true) {
     const page = await searchPlayers(search, { sort: "name", limit: pageSize, offset }, init);
     for (const player of page.data) {
-      if (slugifyName(player.full_name) !== normalizedSlug) continue;
+      if (foldSlug(slugifyName(player.full_name)) !== target) continue;
       if (match && match.player_id !== player.player_id) {
         throw new ApiClientError("This player name matches multiple players.", 409);
       }

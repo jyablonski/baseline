@@ -52,6 +52,15 @@ export function slugifyName(name: string) {
 }
 
 /**
+ * A slug with its accents dropped ("nikola-jokić" → "nikola-jokic"), for
+ * matching what someone typed. Addresses keep the accents; this only lets the
+ * plain spelling find the player and redirect there.
+ */
+export function foldSlug(slug: string) {
+  return slug.normalize("NFD").replace(/\p{M}/gu, "").normalize("NFC");
+}
+
+/**
  * A dynamic segment as typed, not as sent. `useParams` hands back the
  * percent-encoded form, so "nikola-jokić" arrives as "nikola-joki%C4%87" and
  * would slugify into something no player matches.
