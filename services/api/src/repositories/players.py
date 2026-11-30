@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from uuid import UUID
 
 from baseline_analytics.queries import fold_accents
@@ -28,6 +29,19 @@ from queries.players import (
 __all__ = ["COMPARE_STAT_COLUMNS", "PlayersRepository"]
 
 
+# The same characters LIST_PLAYERS strips from full_name_ascii. Matching on
+# letters, digits and spaces lets "oneale" (the /players/royce-oneale slug's
+# search) find "O'Neale", and drops ILIKE's own % and _ from the query.
+_NOT_SEARCHABLE = re.compile(r"[^A-Za-z0-9 ]")
+
+
+def _search_pattern(search: str | None) -> str | None:
+    if not search:
+        return None
+    term = _NOT_SEARCHABLE.sub("", fold_accents(search))
+    return f"%{term}%" if term else None
+
+
 class PlayersRepository:
     def __init__(self, db: Session) -> None:
         self.db = db
@@ -47,7 +61,7 @@ class PlayersRepository:
         limit: int,
         offset: int,
     ) -> tuple[int, list[dict]]:
-        search_pattern = f"%{fold_accents(search)}%" if search else None
+        search_pattern = _search_pattern(search)
         params = {
             "search": search_pattern,
             "active": active,

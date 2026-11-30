@@ -39,6 +39,28 @@ def test_list_players(client, session, mapping_row, query_result) -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    ("search", "pattern"),
+    [
+        # The slug /players/royce-oneale searches "oneale"; the SQL strips the
+        # apostrophe from "O'Neale" the same way.
+        ("oneale", "%oneale%"),
+        ("O'Neale", "%ONeale%"),
+        ("Jokić", "%Jokic%"),
+        ("50%_", "%50%"),
+        ("'", None),
+    ],
+)
+def test_list_players_search_ignores_punctuation(
+    client, session, query_result, search, pattern
+) -> None:
+    session.queue = [query_result(scalar=0), query_result([])]
+    response = client.get("/api/v1/players", params={"search": search})
+    assert response.status_code == 200
+    assert [params["search"] for _, params in session.calls] == [pattern, pattern]
+
+
+@pytest.mark.unit
 def test_get_player_not_found(client, session, query_result) -> None:
     session.queue = [query_result(rows=[])]
     response = client.get(f"/api/v1/players/{MISSING_ID}")

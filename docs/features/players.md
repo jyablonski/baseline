@@ -3,6 +3,7 @@ summary: The players directory and Production vs Salary plot, player pages, comp
 status: current
 code:
   - services/frontend/src/app/players/
+  - services/frontend/src/components/players/player-view.tsx
   - services/frontend/src/components/players/value-plot.tsx
   - services/frontend/src/components/charts/player-value-scatter.tsx
   - services/frontend/src/lib/player-value.ts
@@ -26,6 +27,7 @@ related:
 
 - **`/players`:** a **Production vs Salary** scatter (MVP score by salary; players coloured as MVP candidates, undervalued, overpaid, or average, with teams and players you can highlight; labelled dashed lines at the median salary and MVP score; names laid out together so close dots do not print over each other, with a leader line when one has to move; a pick is ringed and bold; a caption under the heading says how to read it, and a "How it's scored" toggle opens MVP score in four steps (Game Score, win or loss, season average, availability) with the league median, beside each colour group's rule; each legend entry carries its rule in a few words). Below it the directory, ranked by Regular Season MVP score by default (name sort available), with search and a team filter.
 - **`/players/[id]`:** an injury badge when listed, the season bar and season MVP rank, Form ([player-trends.md](player-trends.md)), the game log with per-game MVP score, contract snapshot, B2B splits, and a Transactions table (linking the teams involved) shown only when the player has any.
+- The tab title and link previews name the player, and the description gives their team and season averages ("SAC · 19.4 PTS, 13.1 REB, 6.2 AST in 21 games this season."), and the preview image shows the name, those averages, games played and MVP score rank. A slug no player has is a 404; one that only matches loosely ("Stephen-Curry") redirects (308) to the canonical one, keeping the query.
 - **`/players/compare`:** up to N players, sortable, a difference row, Regular Season and Playoff MVP score for the season. With exactly two, a head-to-head toggle shows games they played on opposite teams. Reached by selecting players on `/players`, not from the nav.
 
 ## How it works: MVP score
@@ -57,6 +59,8 @@ The `mvp_*` vars in `services/dbt/dbt_project.yml`.
 - Player `position` is a full name ("Point Guard") from `stg_players` onward. `source.players` keeps the roster code, which may be `PG`, an older `G-F`, or the `1`–`5` sort key an earlier scrape stored; all of them map to the same label.
 - Availability is measured against the schedule of the team a player finished with, so a mid-season trade is judged on the new team's games played.
 - Locally, a database that still holds last season makes "everything loaded" counts (the season band's games) look wrong.
+- The player page renders on the server like the game page ([game-page.md](game-page.md)): `app/players/[slug]/page.tsx` resolves the slug, fetches the player, and seeds `["player-by-slug", slug]` and `["player", id]` for the client `PlayerView`. The game log, trend, back-to-backs and transactions still load in the browser. Two players sharing a name render unseeded, and the view says so.
+- `GET /players?search=` ignores accents and punctuation on both sides (letters, digits and spaces only), and the page resolves its slug through that search on the last name. So "oneale" finds Royce O'Neale, whose address `/players/royce-oneale` has no apostrophe. Before this, every last name with an apostrophe was a 404. The MCP and Ask `search_players` tool goes through Cube instead and still matches punctuation as written.
 
 ## Out of scope
 

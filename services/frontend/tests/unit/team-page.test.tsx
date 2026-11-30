@@ -8,12 +8,13 @@ import { trendFixture, withStats } from "./player-trend-fixture";
 const replace = vi.fn();
 let teamOverrides: Record<string, unknown> = {};
 let search = "";
+// Replaces the season games fixture for one test; null keeps it.
+let seasonGamesOverride: unknown[] | null = null;
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/teams/denver-nuggets",
   useRouter: () => ({ push: vi.fn(), replace }),
   useSearchParams: () => new URLSearchParams(search),
-  useParams: () => ({ slug: "denver-nuggets" }),
 }));
 
 const statSplit = (overrides: Partial<TeamStatSplit>): TeamStatSplit => ({
@@ -261,60 +262,69 @@ vi.mock("@/lib/api", () => ({
       meta: { total: 3, limit: 3, offset: 0 },
     })),
     getTeamRecord: async () => ({ wins: 56, losses: 32, win_pct: 0.636, games: 88 }),
-    getTeamSeasonGames: async () => ({
-      data: [
-        {
-          game_id: "g-march",
-          season: "2025-26",
-          game_date: "2026-03-30",
-          status: "Final",
-          is_home: true,
-          opponent_team_id: 1610612750,
-          opponent_abbreviation: "MIN",
-          team_score: 120,
-          opponent_score: 101,
-          result: "W",
-          is_back_to_back: false,
-        },
-        {
-          game_id: "g-april-loss",
-          season: "2025-26",
-          game_date: "2026-04-10",
-          status: "Final",
-          is_home: false,
-          opponent_team_id: 1610612750,
-          opponent_abbreviation: "MIN",
-          team_score: 98,
-          opponent_score: 110,
-          result: "L",
-          is_back_to_back: false,
-        },
-        {
-          game_id: "g-april-next",
-          season: "2025-26",
-          game_date: "2026-04-11",
-          start_time_et: "21:00",
-          status: "Scheduled",
-          is_home: true,
-          opponent_team_id: 1610612750,
-          opponent_abbreviation: "MIN",
-          result: null,
-          win_probability: 0.58,
-          is_back_to_back: true,
-        },
-      ],
-      meta: { total: 3, limit: 3, offset: 0 },
-    }),
+    getTeamSeasonGames: async () => {
+      const fixture = {
+        data: [
+          {
+            game_id: "g-march",
+            season: "2025-26",
+            game_date: "2026-03-30",
+            status: "Final",
+            is_home: true,
+            opponent_team_id: 1610612750,
+            opponent_abbreviation: "MIN",
+            team_score: 120,
+            opponent_score: 101,
+            result: "W",
+            is_back_to_back: false,
+          },
+          {
+            game_id: "g-april-loss",
+            season: "2025-26",
+            game_date: "2026-04-10",
+            status: "Final",
+            is_home: false,
+            opponent_team_id: 1610612750,
+            opponent_abbreviation: "MIN",
+            team_score: 98,
+            opponent_score: 110,
+            result: "L",
+            is_back_to_back: false,
+          },
+          {
+            game_id: "g-april-next",
+            season: "2025-26",
+            game_date: "2026-04-11",
+            start_time_et: "21:00",
+            status: "Scheduled",
+            is_home: true,
+            opponent_team_id: 1610612750,
+            opponent_abbreviation: "MIN",
+            result: null,
+            win_probability: 0.58,
+            is_back_to_back: true,
+          },
+        ],
+        meta: { total: 3, limit: 3, offset: 0 },
+      };
+      return seasonGamesOverride
+        ? {
+            data: seasonGamesOverride,
+            meta: { total: seasonGamesOverride.length, limit: 3, offset: 0 },
+          }
+        : fixture;
+    },
   },
   queryErrorMessage: (error: unknown) => (error instanceof Error ? error.message : "error"),
 }));
 
-import TeamProfilePage from "@/app/teams/[slug]/page";
+import { TeamView } from "@/components/teams/team-view";
 import { Providers } from "@/components/providers";
 import { api } from "@/lib/api";
 
 beforeEach(() => {
   teamOverrides = {};
+  seasonGamesOverride = null;
   search = "";
   replace.mockClear();
   vi.mocked(api.getTeamStats).mockClear();
@@ -332,7 +342,7 @@ function renderPage(tab?: string) {
   search = tab ? `tab=${tab}` : "";
   return render(
     <Providers>
-      <TeamProfilePage />
+      <TeamView slug="denver-nuggets" />
     </Providers>
   );
 }
@@ -602,5 +612,86 @@ describe("team profile", () => {
     expect(screen.getByTestId("team-kpi-record")).not.toHaveTextContent("in West");
     expect(screen.queryByTestId("team-kpi-play-in")).not.toBeInTheDocument();
     expect(screen.queryByTestId("team-kpi-playoffs")).not.toBeInTheDocument();
+  });
+});
+
+describe("team page states", () => {
+  function renderSlug(slug: string) {
+    search = "";
+    return render(
+      <Providers>
+        <TeamView slug={slug} />
+      </Providers>
+    );
+  }
+
+  it("says so when no team has the slug", async () => {
+    renderSlug("seattle-supersonics");
+    expect(await screen.findByText("Team not found.")).toBeInTheDocument();
+    expect(api.getTeamStats).not.toHaveBeenCalled();
+  });
+
+  it("moves an abbreviation to the team's full-name address", async () => {
+    renderSlug("den");
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith("/teams/denver-nuggets?season=2025-26")
+    );
+  });
+
+  it("marks a losing streak", async () => {
+    teamOverrides = {
+      standing: { conference: "West", conference_rank: 9, wins: 40, losses: 42, streak: "L3" },
+    };
+    renderPage();
+    const streak = await screen.findByTestId("team-kpi-streak");
+    expect(streak).toHaveTextContent("Streak L3");
+    expect(within(streak).getByText("L3")).toHaveClass("text-destructive");
+  });
+
+  it("shows a failed tab's error instead of its table", async () => {
+    // The app's query client retries once, so both attempts fail.
+    const stats = new Error("Stats unavailable");
+    vi.mocked(api.getTeamStats).mockRejectedValueOnce(stats).mockRejectedValueOnce(stats);
+    renderPage("stats");
+    expect(
+      await screen.findByText("Stats unavailable", undefined, { timeout: 3000 })
+    ).toBeInTheDocument();
+  });
+
+  it("shows a failed roster's error", async () => {
+    const roster = new Error("Roster unavailable");
+    vi.mocked(api.getTeamRoster).mockRejectedValueOnce(roster).mockRejectedValueOnce(roster);
+    renderPage("roster");
+    expect(
+      await screen.findByText("Roster unavailable", undefined, { timeout: 3000 })
+    ).toBeInTheDocument();
+  });
+
+  it("names an away next game with no tip time yet, and says so when nothing is scheduled", async () => {
+    seasonGamesOverride = [
+      {
+        game_id: "g-next-away",
+        season: "2025-26",
+        season_type: "Regular Season",
+        game_date: "2026-04-12",
+        start_time_et: null,
+        status: "Scheduled",
+        is_home: false,
+        opponent_abbreviation: null,
+        result: null,
+        is_back_to_back: false,
+      },
+    ];
+    const { unmount } = renderPage();
+    const next = await screen.findByTestId("team-kpi-next");
+    expect(next).toHaveTextContent("Next @ — Sun, Apr 12");
+    expect(next).not.toHaveTextContent(",  ");
+    unmount();
+
+    seasonGamesOverride = [];
+    renderPage("schedule");
+    expect(
+      await screen.findByText("No games on the schedule for this season yet.")
+    ).toBeInTheDocument();
   });
 });

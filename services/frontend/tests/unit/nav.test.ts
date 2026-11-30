@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { decodeRouteSlug, isNavActive, PRIMARY_NAV, slugifyName, withSeason } from "@/lib/nav";
+import {
+  decodeRouteSlug,
+  findTeamBySlug,
+  isNavActive,
+  PRIMARY_NAV,
+  resolveSeason,
+  slugifyName,
+  toSearchParams,
+  withQuery,
+  withSeason,
+} from "@/lib/nav";
 
 describe("nav", () => {
   it("lists primary tabs including Ask", () => {
@@ -22,6 +32,33 @@ describe("nav", () => {
     expect(isNavActive("/teams/1", "/teams")).toBe(true);
     expect(isNavActive("/games/0022400001", "/games")).toBe(true);
     expect(isNavActive("/games", "/games")).toBe(true);
+  });
+
+  it("shows the requested season only when it is loaded, else the latest", () => {
+    expect(resolveSeason("2025-26", ["2026-27", "2025-26"])).toBe("2025-26");
+    expect(resolveSeason("2019-20", ["2026-27", "2025-26"])).toBe("2026-27");
+    expect(resolveSeason("", ["2026-27"])).toBe("2026-27");
+    expect(resolveSeason("2026-27", [])).toBe("2026-27");
+  });
+
+  it("turns a server page's searchParams into a query string a redirect keeps", () => {
+    const params = toSearchParams({ tab: "roster", ids: ["a", "b"], empty: undefined });
+    expect(params.toString()).toBe("tab=roster&ids=a&ids=b");
+    expect(withQuery("/teams/golden-state-warriors", params)).toBe(
+      "/teams/golden-state-warriors?tab=roster&ids=a&ids=b"
+    );
+    expect(withQuery("/teams/x", new URLSearchParams())).toBe("/teams/x");
+  });
+
+  it("finds a team by its name slug or abbreviation", () => {
+    const teams = [
+      { team_name: "Golden State Warriors", abbreviation: "GSW" },
+      { team_name: "Philadelphia 76ers", abbreviation: "PHI" },
+    ];
+    expect(findTeamBySlug(teams, "golden-state-warriors")).toBe(teams[0]);
+    expect(findTeamBySlug(teams, "Philadelphia-76ers")).toBe(teams[1]);
+    expect(findTeamBySlug(teams, "phi")).toBe(teams[1]);
+    expect(findTeamBySlug(teams, "seattle")).toBeUndefined();
   });
 
   it("decodes a route slug so an accented name still matches its player", () => {

@@ -29,7 +29,10 @@ vi.mock("@/app/account/actions", () => {
 // jsdom's selector engine answers `:fullscreen` by calling `matches` on the same
 // element again, recursing until the stack overflows (tens of seconds per call).
 // Base UI asks it of every open popover. Nothing is fullscreen under jsdom.
-const matches = Element.prototype.matches;
-Element.prototype.matches = function (selector: string) {
-  return selector === ":fullscreen" ? false : matches.call(this, selector);
-};
+// Specs that run as the server (`@vitest-environment node`) have no DOM.
+if (typeof Element !== "undefined") {
+  const matches = Element.prototype.matches;
+  Element.prototype.matches = function (selector: string) {
+    return selector === ":fullscreen" ? false : matches.call(this, selector);
+  };
+}

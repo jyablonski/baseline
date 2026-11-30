@@ -1,6 +1,14 @@
 import { expect, test } from "@playwright/test";
 
-import { API_FAILURE_DETAIL, expectNo2010Range, mockApi } from "./helpers";
+import { SITE_URL } from "../../src/lib/site";
+
+import {
+  API_FAILURE_DETAIL,
+  expectCleanHydration,
+  expectPreviewImage,
+  expectNo2010Range,
+  mockApi,
+} from "./helpers";
 
 test("teams directory to profile walks the team tabs", async ({ page }) => {
   await mockApi(page);
@@ -133,4 +141,66 @@ test("team profile shows the calendar on a phone too", async ({ page }) => {
   await mockApi(page);
   await page.goto("/teams/golden-state-warriors?tab=schedule");
   await expect(page.getByTestId("season-calendar")).toBeVisible();
+});
+
+// Served to the server render by tests/e2e/stub-api.mjs (no browser mock here).
+const KINGS = "/teams/sacramento-kings";
+
+test("a team page arrives as HTML with its own title, description and content", async ({
+  request,
+}) => {
+  const response = await request.get(KINGS);
+  expect(response.status()).toBe(200);
+  const html = await response.text();
+  expect(html).toContain("<title>Sacramento Kings — Baseline</title>");
+  expect(html).toContain(
+    '<meta name="description" content="12–9, 6th in the West. Schedule, roster, ratings and cap sheet."/>'
+  );
+  expect(html).toContain(`<link rel="canonical" href="${SITE_URL}${KINGS}"/>`);
+  expect(html).toContain(">Sacramento Kings</h1>");
+  expect(html).not.toContain("Loading team…");
+});
+
+test("a team tab names itself and keeps the tab in its canonical address", async ({ request }) => {
+  const html = await (await request.get(`${KINGS}?tab=roster&season=2025-26`)).text();
+  expect(html).toContain("<title>Sacramento Kings — Roster — Baseline</title>");
+  expect(html).toContain(`<link rel="canonical" href="${SITE_URL}${KINGS}?tab=roster"/>`);
+});
+
+test("an abbreviation redirects to the team's full-name address, keeping the query", async ({
+  request,
+}) => {
+  const response = await request.get("/teams/sac?tab=roster", { maxRedirects: 0 });
+  expect(response.status()).toBe(308);
+  expect(response.headers().location).toBe(`${KINGS}?tab=roster`);
+});
+
+test("a missing team is a real 404", async ({ page }) => {
+  const response = await page.goto("/teams/seattle-supersonics");
+  expect(response?.status()).toBe(404);
+  await expect(page.getByRole("heading", { name: "404 — Page not found" })).toBeVisible();
+});
+
+test("the server-rendered team page hydrates without a mismatch", async ({ page }) => {
+  await expectCleanHydration(page, KINGS, "Sacramento Kings");
+});
+
+test("a team page has its own preview image", async ({ request }) => {
+  await expectPreviewImage(request, KINGS);
+});
+
+test("the sitemap lists every team, active player and game", async ({ request }) => {
+  const response = await request.get("/sitemap.xml");
+  expect(response.status()).toBe(200);
+  const xml = await response.text();
+  for (const path of ["/about", KINGS, "/players/domantas-sabonis"]) {
+    expect(xml).toContain(`<loc>${SITE_URL}${path}</loc>`);
+  }
+  // A final carries its date; a game still to play carries none.
+  expect(xml).toContain(
+    `<loc>${SITE_URL}/games/00000000-0000-4000-8000-000000000701</loc>\n<lastmod>2025-11-20</lastmod>`
+  );
+  expect(xml).toContain(
+    `<loc>${SITE_URL}/games/00000000-0000-4000-8000-000000000401</loc>\n</url>`
+  );
 });

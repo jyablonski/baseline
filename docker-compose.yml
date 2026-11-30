@@ -73,6 +73,9 @@ services:
     env_file: .env
     environment:
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+      # Public API reads made during a server render (src/lib/api.ts) go here
+      # instead of out through Caddy and back. The browser never sees it.
+      INTERNAL_API_URL: http://api:8000
       # Server-side only. The /admin page holds the API token and never ships
       # it to the browser, so this must NOT be a NEXT_PUBLIC_ variable.
       ADMIN_API_URL: http://api:8000

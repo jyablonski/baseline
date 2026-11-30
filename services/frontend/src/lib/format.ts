@@ -1,6 +1,9 @@
+// Every formatter names its locale. Pages render on the server too, and a
+// runtime default would format there in the container's locale and in the
+// browser in the visitor's, which React reports as a hydration mismatch.
 export function formatNumber(value: number | null | undefined, digits = 0) {
   if (value == null || Number.isNaN(value)) return "—";
-  return value.toLocaleString(undefined, {
+  return value.toLocaleString("en-US", {
     maximumFractionDigits: digits,
     minimumFractionDigits: digits,
   });
@@ -192,7 +195,7 @@ export function formatArenaCoords(
 
 export function formatUsd(value: number | null | undefined) {
   if (value == null || Number.isNaN(value)) return "—";
-  return value.toLocaleString(undefined, {
+  return value.toLocaleString("en-US", {
     style: "currency",
     currency: "USD",
     maximumFractionDigits: 0,
@@ -234,7 +237,7 @@ export function formatSignedMargin(value: number | null | undefined, digits?: nu
   const formatted =
     digits == null
       ? String(value)
-      : value.toLocaleString(undefined, {
+      : value.toLocaleString("en-US", {
           maximumFractionDigits: digits,
           minimumFractionDigits: digits,
         });

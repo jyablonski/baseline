@@ -42,6 +42,7 @@ related:
   - **Roster** (badge: players ruled out): the current roster per game with this team (GP, MIN, PTS, REB, AST, STL, BLK, TOV, 3PM, TS%, +/-, Game Score, MVP score with its league rank) and injury status, most minutes first; TS%, +/-, GmSc and MVP explain themselves in a popover.
   - **Schedule:** the season calendar, a month grid of the whole season opening on the month of the next game (or the last one once the season is over), paged with "← Oct | Dec →". Played cells show W/L and the score, upcoming ones the local tip time and the team's model win %, B2B marks the second night of a back-to-back, and every game links to its game page. Days are Eastern dates; the account time zone only moves the tip time. It is the only games view, on phones too.
   - **Cap** and **Moves:** [transactions-and-contracts.md](transactions-and-contracts.md).
+- The tab title and link previews name the team, and the tab off Overview ("Sacramento Kings — Roster"); the description gives the record and conference rank. The preview image shows the name, the record, conference rank, streak and last 10, with the team's own colour on the top rule. The canonical address keeps `?tab=` but drops `?season=`. A slug no team has is a 404; an abbreviation or other spelling ("/teams/sac") redirects (308) to the full-name address, keeping the query.
 
 ## How it works
 
@@ -66,6 +67,7 @@ Standings come from `fct_standings`: scraped values where they exist, otherwise 
 
 - `fct_standings` is a season-to-date upsert. Joining it onto a past game does not give the standings as of that night.
 - A player traded in brings only the games played here; one yet to play (or with only DNPs) shows 0 games and every average null.
+- The team page renders on the server like the game page ([game-page.md](game-page.md)): `app/teams/[slug]/page.tsx` seeds `["seasons"]`, `["teams"]` and `["team", id, season]` for the client `TeamView`, with the season picked by the same `resolveSeason` as `useSeason`; the other tabs' data still loads in the browser. Because the title names the tab, switching tabs is a server round trip (each one a cached internal fetch) rather than a purely client-side change.
 
 ## Out of scope
 

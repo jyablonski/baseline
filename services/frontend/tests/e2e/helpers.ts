@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 export const PRIMARY_NAV = ["Home", "Games", "Teams", "Players", "Social", "Ask"] as const;
 
@@ -1500,4 +1500,40 @@ export async function mockPlayByPlay(page: Page, events: unknown[]) {
       );
     };
   }, events);
+}
+
+/**
+ * Opens a server-rendered page and fails on any hydration mismatch. React
+ * throws a failed hydration as an uncaught error and logs attribute mismatches
+ * to the console, so both are watched.
+ */
+export async function expectCleanHydration(page: Page, path: string, visibleText: string) {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  await page.goto(path);
+  await expect(page.getByText(visibleText).first()).toBeVisible();
+  // Give hydration and the client queries a moment to report.
+  await page.waitForLoadState("networkidle");
+  expect(errors.filter((text) => /hydrat|did not match/i.test(text))).toEqual([]);
+}
+
+/** The page names its preview image, and the image route serves a PNG of the right size. */
+export async function expectPreviewImage(request: APIRequestContext, path: string) {
+  const html = await (await request.get(path)).text();
+  expect(html).toMatch(
+    new RegExp(`<meta property="og:image" content="[^"]*${path}/opengraph-image`)
+  );
+  expect(html).toContain('<meta property="og:image:width" content="1200"/>');
+  expect(html).toContain('<meta name="twitter:card" content="summary_large_image"/>');
+
+  const image = await request.get(`${path}/opengraph-image`);
+  expect(image.status()).toBe(200);
+  expect(image.headers()["content-type"]).toBe("image/png");
+  const png = await image.body();
+  // The PNG signature, then the IHDR chunk's width and height.
+  expect(png.subarray(1, 4).toString()).toBe("PNG");
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1200, 630]);
 }

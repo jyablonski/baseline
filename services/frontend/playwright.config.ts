@@ -48,6 +48,9 @@ export default defineConfig({
         // The specs that mock window.fetch never reach this; the signed-in
         // specs let the browser call the stub directly.
         NEXT_PUBLIC_API_URL: STUB_API_URL,
+        // Server renders read from their own prefix so the stub can tell them
+        // from the browser; see serverApi in tests/e2e/stub-api.mjs.
+        INTERNAL_API_URL: `${STUB_API_URL}/server`,
       },
     },
   ],

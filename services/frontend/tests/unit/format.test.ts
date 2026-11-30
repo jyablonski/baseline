@@ -38,10 +38,8 @@ describe("format helpers", () => {
   it("formats numbers and stats", () => {
     expect(formatNumber(null)).toBe("—");
     expect(formatNumber(Number.NaN)).toBe("—");
-    expect(formatNumber(1500)).toBe((1500).toLocaleString());
-    expect(formatStat(27.14)).toBe(
-      (27.1).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
-    );
+    expect(formatNumber(1500)).toBe("1,500");
+    expect(formatStat(27.14)).toBe("27.1");
   });
 
   it("formats win percentage", () => {
@@ -90,13 +88,7 @@ describe("format helpers", () => {
   it("formats USD dollars and games back", () => {
     expect(formatUsd(null)).toBe("—");
     expect(formatUsd(Number.NaN)).toBe("—");
-    expect(formatUsd(50_000_000)).toBe(
-      (50_000_000).toLocaleString(undefined, {
-        style: "currency",
-        currency: "USD",
-        maximumFractionDigits: 0,
-      })
-    );
+    expect(formatUsd(50_000_000)).toBe("$50,000,000");
     expect(formatGamesBack(null)).toBe("—");
     expect(formatGamesBack(0)).toBe("—");
     expect(formatGamesBackShort(1.5)).toBe("1.5");
@@ -117,22 +109,12 @@ describe("format helpers", () => {
     expect(formatOrdinal(4)).toBe("4th");
     expect(formatOrdinal(11)).toBe("11th");
     expect(formatOrdinal(21)).toBe("21st");
-    expect(formatUsdCompact(500)).toBe(
-      (500).toLocaleString(undefined, {
-        style: "currency",
-        currency: "USD",
-        maximumFractionDigits: 0,
-      })
-    );
+    expect(formatUsdCompact(500)).toBe("$500");
     expect(formatSignedMargin(null)).toBe("—");
     expect(formatSignedMargin(9)).toBe("+9");
     expect(formatSignedMargin(-3)).toBe("-3");
-    expect(formatSignedMargin(4.1, 1)).toBe(
-      `+${(4.1).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}`
-    );
-    expect(formatSignedMargin(0, 1)).toBe(
-      (0).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
-    );
+    expect(formatSignedMargin(4.1, 1)).toBe("+4.1");
+    expect(formatSignedMargin(0, 1)).toBe("0.0");
     expect(formatBirthDate(null)).toBeNull();
     expect(formatBirthDate("not-a-date")).toBe("not-a-date");
     expect(formatBirthDate("1991-06-29")).toContain("1991");

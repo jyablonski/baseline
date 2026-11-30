@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { trendFixture } from "./player-trend-fixture";
@@ -7,28 +7,10 @@ const getPlayerGameLog = vi.fn();
 const getPlayerTrend = vi.fn();
 const listTransactions = vi.fn();
 
-vi.mock("next/navigation", () => ({
-  usePathname: () => "/players/stephen-curry",
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
-  useSearchParams: () => new URLSearchParams("season=2025-26"),
-  useParams: () => ({ slug: "stephen-curry" }),
-}));
-
-vi.mock("@/lib/api", () => ({
-  api: {
-    listTransactions: (...args: unknown[]) => listTransactions(...args),
-    findPlayerBySlug: async () => ({
-      player_id: "player-1",
-      full_name: "Stephen Curry",
-      position: "PG",
-      team_abbreviation: "GSW",
-      is_active: true,
-    }),
-    listSeasons: async () => ({
-      data: [{ season: "2025-26" }],
-      meta: { total: 1, limit: 1, offset: 0 },
-    }),
-    getPlayer: async () => ({
+// Hoisted with the mocks below, which read them.
+const { push, replace, findPlayerBySlug, overrides, PLAYER_FIXTURE, B2B_FIXTURE } = vi.hoisted(
+  () => ({
+    PLAYER_FIXTURE: {
       player_id: "player-1",
       full_name: "Stephen Curry",
       first_name: "Stephen",
@@ -51,27 +33,213 @@ vi.mock("@/lib/api", () => ({
       injury_status: "Day To Day",
       injury_detail: "Ankle",
       injury_description: "Day To Day (Ankle) - Sprained his left ankle on Monday.",
-    }),
-    getPlayerBackToBacks: async () => ({
+    },
+    B2B_FIXTURE: {
       player_id: "player-1",
       player_name: "Stephen Curry",
       total_back_to_backs: 2,
       games_played_in_b2b: 2,
       avg_pts_b2b: 28.6,
       avg_pts_non_b2b: 26.3,
+    },
+    push: vi.fn(),
+    replace: vi.fn(),
+    findPlayerBySlug: vi.fn(),
+    // Per-test changes to the player and back-to-back fixtures; reset before each.
+    overrides: {
+      player: {} as Record<string, unknown>,
+      b2b: {} as Record<string, unknown> | null,
+    },
+  })
+);
+
+const CURRY = {
+  player_id: "player-1",
+  full_name: "Stephen Curry",
+  position: "PG",
+  team_abbreviation: "GSW",
+  is_active: true,
+};
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/players/stephen-curry",
+  useRouter: () => ({ push, replace }),
+  useSearchParams: () => new URLSearchParams("season=2025-26"),
+}));
+
+vi.mock("@/lib/api", () => ({
+  api: {
+    listTransactions: (...args: unknown[]) => listTransactions(...args),
+    findPlayerBySlug: (...args: unknown[]) => findPlayerBySlug(...args),
+    listSeasons: async () => ({
+      data: [{ season: "2025-26" }],
+      meta: { total: 1, limit: 1, offset: 0 },
     }),
+    getPlayer: async () => ({
+      ...PLAYER_FIXTURE,
+      ...overrides.player,
+    }),
+    getPlayerBackToBacks: async () =>
+      overrides.b2b === null ? null : { ...B2B_FIXTURE, ...overrides.b2b },
     getPlayerGameLog: (...args: unknown[]) => getPlayerGameLog(...args),
     getPlayerTrend: (...args: unknown[]) => getPlayerTrend(...args),
   },
   queryErrorMessage: (error: unknown) => (error instanceof Error ? error.message : "error"),
 }));
 
-import PlayerProfilePage from "@/app/players/[slug]/page";
+import { PlayerView } from "@/components/players/player-view";
 import { Providers } from "@/components/providers";
 
 beforeEach(() => {
   getPlayerTrend.mockReset();
   getPlayerTrend.mockResolvedValue(null);
+  overrides.player = {};
+  overrides.b2b = {};
+  findPlayerBySlug.mockReset();
+  findPlayerBySlug.mockResolvedValue(CURRY);
+  push.mockReset();
+  replace.mockReset();
+  listTransactions.mockResolvedValue({ data: [], meta: { total: 0, limit: 10, offset: 0 } });
+});
+
+const LOG_ROW = {
+  game_id: "game-1",
+  game_date: "2026-04-17",
+  season: "2025-26",
+  opponent_abbreviation: "PHX",
+  location: "away",
+  result: "L",
+  minutes: 36,
+  points: 17,
+  rebounds: 4,
+  assists: 4,
+  steals: 2,
+  blocks: 0,
+  turnovers: 4,
+  plus_minus: -13,
+  season_type: "Regular Season",
+  mvp_game_score: 12.4,
+  is_back_to_back: false,
+};
+
+function renderPlayer(slug = "stephen-curry") {
+  render(
+    <Providers>
+      <PlayerView slug={slug} />
+    </Providers>
+  );
+}
+
+/** The params of the latest game-log request. */
+function lastLogParams() {
+  return getPlayerGameLog.mock.calls.at(-1)?.[1] as Record<string, unknown>;
+}
+
+describe("player game log", () => {
+  it("sorts on a header, flips on a second click, and resets the page", async () => {
+    getPlayerGameLog.mockResolvedValue({
+      data: [LOG_ROW],
+      meta: { total: 60, limit: 25, offset: 0 },
+    });
+    renderPlayer();
+    await screen.findByText(/1–25 of 60\./);
+
+    fireEvent.click(screen.getByRole("button", { name: "Next →" }));
+    await waitFor(() => expect(lastLogParams()).toMatchObject({ offset: 25 }));
+    expect(await screen.findByText(/26–50 of 60\./)).toBeInTheDocument();
+
+    for (const [label, key] of [
+      ["Min", "minutes"],
+      ["Pts", "points"],
+      ["Reb", "rebounds"],
+      ["Ast", "assists"],
+      ["Stl", "steals"],
+      ["Blk", "blocks"],
+      ["Tov", "turnovers"],
+      ["+/-", "plus_minus"],
+      ["MVP", "mvp_game_score"],
+    ]) {
+      fireEvent.click(await screen.findByRole("button", { name: label }));
+      await waitFor(() =>
+        expect(lastLogParams()).toMatchObject({ sort: key, order: "desc", offset: 0 })
+      );
+    }
+    // Back to Date, newest first: the first page the cache already holds.
+    // The active column's name carries its arrow ("Date ↓").
+    fireEvent.click(await screen.findByRole("button", { name: /^Date/ }));
+    expect(await screen.findByRole("button", { name: "Date ↓" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Date ↓" }));
+    await waitFor(() =>
+      expect(lastLogParams()).toMatchObject({ sort: "game_date", order: "asc", offset: 0 })
+    );
+  });
+
+  it("pages back and forth and filters to back-to-backs from the first page", async () => {
+    getPlayerGameLog.mockResolvedValue({
+      data: [LOG_ROW],
+      meta: { total: 30, limit: 25, offset: 0 },
+    });
+    renderPlayer();
+    const prev = await screen.findByRole("button", { name: "← Prev" });
+    expect(prev).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Next →" }));
+    await waitFor(() => expect(lastLogParams()).toMatchObject({ offset: 25 }));
+    expect(await screen.findByRole("button", { name: "Next →" })).toBeDisabled();
+    // Back to a page the cache holds, so no new request: the range says where we are.
+    fireEvent.click(screen.getByRole("button", { name: "← Prev" }));
+    expect(await screen.findByText(/1–25 of 30\./)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next →" }));
+    fireEvent.click(screen.getByRole("checkbox"));
+    await waitFor(() =>
+      expect(lastLogParams()).toMatchObject({ is_back_to_back: true, offset: 0 })
+    );
+  });
+
+  it("says so when the filter has no games, and when the log fails", async () => {
+    getPlayerGameLog.mockResolvedValueOnce({ data: [], meta: { total: 0, limit: 25, offset: 0 } });
+    renderPlayer();
+    expect(await screen.findByText("No game log for this filter yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Next →" })).not.toBeInTheDocument();
+
+    getPlayerGameLog.mockRejectedValue(new Error("Game log unavailable"));
+    fireEvent.click(screen.getByRole("checkbox"));
+    // The app's query client retries once before showing an error.
+    expect(
+      await screen.findByText("Game log unavailable", undefined, { timeout: 3000 })
+    ).toBeInTheDocument();
+  });
+});
+
+describe("player page lookup", () => {
+  it("says so when no player has the slug, or the lookup fails", async () => {
+    findPlayerBySlug.mockResolvedValueOnce(null);
+    renderPlayer("nobody");
+    expect(await screen.findByText("Player not found.")).toBeInTheDocument();
+  });
+
+  it("surfaces a failed lookup", async () => {
+    findPlayerBySlug.mockRejectedValue(new Error("This player name matches multiple players."));
+    renderPlayer("jalen-williams");
+    expect(
+      await screen.findByText("This player name matches multiple players.", undefined, {
+        timeout: 3000,
+      })
+    ).toBeInTheDocument();
+  });
+
+  it("moves a loose slug to the canonical one and adds the player to compare", async () => {
+    getPlayerGameLog.mockResolvedValue({
+      data: [LOG_ROW],
+      meta: { total: 1, limit: 25, offset: 0 },
+    });
+    renderPlayer("Stephen-Curry");
+    await waitFor(() =>
+      expect(replace).toHaveBeenCalledWith("/players/stephen-curry?season=2025-26")
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Add to compare" }));
+    expect(push).toHaveBeenCalledWith("/players/compare?ids=player-1&season=2025-26");
+  });
 });
 
 describe("player profile", () => {
@@ -104,7 +272,7 @@ describe("player profile", () => {
 
     render(
       <Providers>
-        <PlayerProfilePage />
+        <PlayerView slug="stephen-curry" />
       </Providers>
     );
 
@@ -147,7 +315,7 @@ describe("player profile", () => {
     getPlayerTrend.mockResolvedValue(trendFixture());
     render(
       <Providers>
-        <PlayerProfilePage />
+        <PlayerView slug="stephen-curry" />
       </Providers>
     );
     const section = await screen.findByTestId("player-trend");
@@ -205,12 +373,84 @@ describe("player profile", () => {
     });
     render(
       <Providers>
-        <PlayerProfilePage />
+        <PlayerView slug="stephen-curry" />
       </Providers>
     );
     expect(await screen.findByRole("heading", { name: "Transactions" })).toBeInTheDocument();
     expect(
       screen.getByText("The Golden State Warriors signed Stephen Curry to a contract extension.")
     ).toBeInTheDocument();
+  });
+});
+
+describe("player page details", () => {
+  it("leaves out what a sparse profile doesn't have", async () => {
+    overrides.player = {
+      jersey_number: null,
+      weight: null,
+      is_active: false,
+      injury_status: null,
+      mvp_season: null,
+      mvp_rank: null,
+    };
+    overrides.b2b = null;
+    getPlayerGameLog.mockResolvedValue({
+      data: [LOG_ROW],
+      meta: { total: 1, limit: 25, offset: 0 },
+    });
+    renderPlayer();
+    const identity = (await screen.findByText("Inactive")).parentElement;
+    expect(identity).not.toHaveTextContent("#30");
+    expect(identity).not.toHaveTextContent("lb");
+    expect(screen.queryByTestId("player-injury")).not.toBeInTheDocument();
+    expect(screen.getByText("Season MVP rank")).toBeInTheDocument();
+    expect(
+      await screen.findByText("No back-to-back stats yet for this player.")
+    ).toBeInTheDocument();
+  });
+
+  it("marks wins, back-to-backs and games without play-by-play in the log", async () => {
+    overrides.player = { injury_description: null };
+    getPlayerGameLog.mockResolvedValue({
+      data: [
+        { ...LOG_ROW, game_id: null, result: "W", location: "home", is_back_to_back: true },
+        { ...LOG_ROW, game_id: "game-2", result: "", season: null },
+      ],
+      meta: { total: 2, limit: 25, offset: 0 },
+    });
+    renderPlayer();
+    const rows = await screen.findAllByRole("row");
+    const [win, blank] = rows.slice(1);
+    expect(win).toHaveClass("bg-row-b2b");
+    expect(within(win).getByText("W")).toHaveClass("text-primary");
+    expect(within(win).getByText("B2B")).toBeInTheDocument();
+    expect(within(win).queryByRole("link", { name: "PBP" })).not.toBeInTheDocument();
+    expect(within(blank).getByRole("link", { name: "PBP" })).toHaveAttribute(
+      "href",
+      "/games/game-2"
+    );
+    expect(screen.getByTestId("player-injury")).not.toHaveTextContent("Sprained");
+  });
+
+  it("reads a drop on the second night in red, and leaves it out without both averages", async () => {
+    overrides.b2b = { avg_pts_b2b: 22.1, avg_pts_non_b2b: 26.3 };
+    getPlayerGameLog.mockResolvedValue({
+      data: [LOG_ROW],
+      meta: { total: 1, limit: 25, offset: 0 },
+    });
+    const { unmount } = render(
+      <Providers>
+        <PlayerView slug="stephen-curry" />
+      </Providers>
+    );
+    expect(await screen.findByText("-4.2 PTS on the second night.")).toHaveClass(
+      "text-destructive"
+    );
+    unmount();
+
+    overrides.b2b = { avg_pts_b2b: null };
+    renderPlayer();
+    expect(await screen.findByText("Back-to-backs")).toBeInTheDocument();
+    expect(screen.queryByText(/PTS on the second night/)).not.toBeInTheDocument();
   });
 });

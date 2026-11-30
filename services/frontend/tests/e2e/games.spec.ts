@@ -1,6 +1,15 @@
 import { expect, test } from "@playwright/test";
 
-import { API_FAILURE_DETAIL, expectNo2010Range, mockApi, waitForApiCall } from "./helpers";
+import { SITE_URL } from "../../src/lib/site";
+
+import {
+  API_FAILURE_DETAIL,
+  expectCleanHydration,
+  expectPreviewImage,
+  expectNo2010Range,
+  mockApi,
+  waitForApiCall,
+} from "./helpers";
 
 test("a past day lists its results, each linked to its game page", async ({ page }) => {
   await mockApi(page);
@@ -224,4 +233,43 @@ test("game page explains the model's number in points", async ({ page }) => {
   await expect(page.getByTestId("breakdown-row")).toHaveCount(2);
   await expect(page.getByTestId("breakdown-line")).toContainText("GSW by 4");
   await expect(breakdown).toContainText("GSW by 3.5");
+});
+
+// Ids tests/e2e/stub-api.mjs serves to the server render (no browser mock here).
+const SERVER_GAME = "/games/00000000-0000-4000-8000-000000000401";
+const MISSING_GAME = "/games/00000000-0000-4000-8000-000000000404";
+
+test("a game page arrives as HTML with its own title, description and content", async ({
+  request,
+}) => {
+  const response = await request.get(SERVER_GAME);
+  expect(response.status()).toBe(200);
+  const html = await response.text();
+  expect(html).toContain("<title>Lakers at Warriors — Oct 22 — Baseline</title>");
+  expect(html).toContain(
+    '<meta name="description" content="Tip at 7:30 PM ET on ESPN. Model: Warriors 62%. Odds, injuries and back-to-backs."/>'
+  );
+  expect(html).toContain('<meta property="og:title" content="Lakers at Warriors — Oct 22"/>');
+  expect(html).toContain(`<link rel="canonical" href="${SITE_URL}${SERVER_GAME}"/>`);
+  // The game itself, not a loading state.
+  expect(html).toContain("Chase Center");
+  expect(html).not.toContain("Loading game…");
+});
+
+test("a missing game is a real 404", async ({ page }) => {
+  const response = await page.goto(MISSING_GAME);
+  expect(response?.status()).toBe(404);
+  await expect(page.getByRole("heading", { name: "404 — Page not found" })).toBeVisible();
+});
+
+test("the server-rendered game page hydrates without a mismatch", async ({ page }) => {
+  await expectCleanHydration(page, SERVER_GAME, "Chase Center");
+});
+
+test("a game page has its own preview image", async ({ request }) => {
+  await expectPreviewImage(request, SERVER_GAME);
+});
+
+test("a missing game has no preview image", async ({ request }) => {
+  expect((await request.get(`${MISSING_GAME}/opengraph-image`)).status()).toBe(404);
 });

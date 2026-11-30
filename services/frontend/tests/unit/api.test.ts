@@ -434,6 +434,18 @@ describe("api client", () => {
     });
   });
 
+  it("calls the public origin from the browser even when an internal URL is set", async () => {
+    vi.stubEnv("NEXT_PUBLIC_API_URL", "https://baseline.example");
+    vi.stubEnv("INTERNAL_API_URL", "http://api:8000");
+    const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ data: { game_id: GAME_A } }));
+    vi.stubGlobal("fetch", fetchMock);
+    await api.getGame(GAME_A);
+    expect(String(fetchMock.mock.calls[0][0])).toBe(
+      `https://baseline.example/api/v1/games/${GAME_A}`
+    );
+    vi.unstubAllEnvs();
+  });
+
   it("maps unknown errors", () => {
     expect(queryErrorMessage(new ApiClientError("nope", 400))).toBe("nope");
     expect(queryErrorMessage(new Error("boom"))).toBe("boom");

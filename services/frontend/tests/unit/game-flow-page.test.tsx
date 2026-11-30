@@ -1,11 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { HydrationBoundary } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/games/0042500405",
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
-  useParams: () => ({ id: "0042500405" }),
 }));
 
 const getGame = vi.fn();
@@ -73,7 +73,8 @@ vi.mock("@/lib/api", () => ({
   queryErrorMessage: (error: unknown) => (error instanceof Error ? error.message : "error"),
 }));
 
-import GameFlowPage from "@/app/games/[id]/page";
+import { GameView } from "@/components/games/game-view";
+import { seedQueries } from "@/lib/server-api";
 import { GameFlowTooltip } from "@/components/charts/game-flow-chart";
 import { FALLBACK_AWAY, FALLBACK_HOME } from "@/lib/team-colors";
 import { Providers } from "@/components/providers";
@@ -122,7 +123,7 @@ describe("model breakdown", () => {
     });
     render(
       <Providers>
-        <GameFlowPage />
+        <GameView gameId="0042500405" />
       </Providers>
     );
     const section = await screen.findByTestId("model-breakdown");
@@ -159,7 +160,7 @@ describe("game flow page", () => {
 
     render(
       <Providers>
-        <GameFlowPage />
+        <GameView gameId="0042500405" />
       </Providers>
     );
 
@@ -252,7 +253,7 @@ describe("game flow page", () => {
 
     render(
       <Providers>
-        <GameFlowPage />
+        <GameView gameId="0042500405" />
       </Providers>
     );
 
@@ -300,7 +301,7 @@ describe("game flow page", () => {
 
     const { unmount } = render(
       <Providers>
-        <GameFlowPage />
+        <GameView gameId="0042500405" />
       </Providers>
     );
     const facts = await screen.findByTestId("flow-facts");
@@ -316,7 +317,7 @@ describe("game flow page", () => {
     });
     render(
       <Providers>
-        <GameFlowPage />
+        <GameView gameId="0042500405" />
       </Providers>
     );
     const quiet = await screen.findByTestId("flow-facts");
@@ -401,7 +402,7 @@ describe("box score", () => {
 
     render(
       <Providers>
-        <GameFlowPage />
+        <GameView gameId="0042500405" />
       </Providers>
     );
 
@@ -448,7 +449,7 @@ describe("box score", () => {
 
     render(
       <Providers>
-        <GameFlowPage />
+        <GameView gameId="0042500405" />
       </Providers>
     );
 
@@ -504,7 +505,7 @@ describe("box score", () => {
 
     render(
       <Providers>
-        <GameFlowPage />
+        <GameView gameId="0042500405" />
       </Providers>
     );
     await waitFor(() => expect(screen.getByText("Box score")).toBeInTheDocument());
@@ -551,7 +552,7 @@ describe("box score", () => {
 
     render(
       <Providers>
-        <GameFlowPage />
+        <GameView gameId="0042500405" />
       </Providers>
     );
     await waitFor(() =>
@@ -619,7 +620,7 @@ describe("game page states", () => {
   function renderPage() {
     render(
       <Providers>
-        <GameFlowPage />
+        <GameView gameId="0042500405" />
       </Providers>
     );
   }
@@ -629,6 +630,20 @@ describe("game page states", () => {
     getGamePlayByPlay.mockResolvedValue(EMPTY_PAGE);
     getGameBoxScore.mockResolvedValue(EMPTY_PAGE);
   }
+
+  it("draws the game the server fetched on first render, without fetching it again", () => {
+    getGame.mockClear();
+    render(
+      <Providers>
+        <HydrationBoundary state={seedQueries([[["game", "0042500405"], SCHEDULED_GAME]])}>
+          <GameView gameId="0042500405" />
+        </HydrationBoundary>
+      </Providers>
+    );
+    expect(screen.queryByText("Loading game…")).not.toBeInTheDocument();
+    expect(screen.getAllByText(/Knicks/).length).toBeGreaterThan(0);
+    expect(getGame).not.toHaveBeenCalled();
+  });
 
   it("previews a scheduled game: tip time, who wins, and before tip-off", async () => {
     getGame.mockResolvedValue({
