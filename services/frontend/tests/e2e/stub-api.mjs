@@ -74,6 +74,135 @@ const GAMES = [
   },
 ];
 
+// Server renders. Playwright points INTERNAL_API_URL at `/server` on this
+// stub, so the reads a page makes on the Next.js server arrive here apart from
+// the browser's. The specs that mock window.fetch can't reach the server, so
+// anything not listed below answers 503: the page then renders unseeded and
+// the browser loads it through their mock, the way it does when the API fails
+// in production. The fixtures here exercise the server render itself, and use
+// teams and players those mocks never open.
+const SERVER_GAMES = new Map([
+  [
+    GAMES[0].game_id,
+    {
+      ...GAMES[0],
+      home_team_nickname: "Warriors",
+      away_team_nickname: "Lakers",
+      national_tv: "ESPN",
+      home_win_probability: 0.62,
+      away_win_probability: 0.38,
+      home_score: null,
+      away_score: null,
+      home_wins: 3,
+      home_losses: 1,
+      away_wins: 1,
+      away_losses: 3,
+      home_streak: null,
+      home_last_10: null,
+      away_streak: null,
+      away_last_10: null,
+      lead_highlight: null,
+      lead_highlight_detail: null,
+    },
+  ],
+]);
+const MISSING_GAME_ID = "00000000-0000-4000-8000-000000000404";
+
+const KINGS = {
+  team_id: "00000000-0000-4000-8000-000000000501",
+  abbreviation: "SAC",
+  team_name: "Sacramento Kings",
+  conference: "West",
+  division: "Pacific",
+};
+// Golden State is listed so the mocked specs' slug resolves; its detail then
+// answers 503 like any other team but the Kings.
+const SERVER_TEAMS = [...TEAM_ROWS, KINGS];
+const KINGS_DETAIL = {
+  ...KINGS,
+  season: "2025-26",
+  wins: 12,
+  losses: 9,
+  arena_name: "Golden 1 Center",
+  season_record: {
+    team_id: KINGS.team_id,
+    team_name: KINGS.team_name,
+    wins: 12,
+    losses: 9,
+    win_pct: 0.571,
+    games: 21,
+  },
+  standing: {
+    season: "2025-26",
+    season_type: "Regular Season",
+    conference: "West",
+    conference_rank: 6,
+    wins: 12,
+    losses: 9,
+    games_back: 4,
+    streak: "W2",
+    last_10: "6-4",
+  },
+};
+
+const SABONIS = {
+  player_id: "00000000-0000-4000-8000-000000000601",
+  full_name: "Domantas Sabonis",
+  position: "C",
+  team_abbreviation: "SAC",
+  is_active: true,
+  career_games_played: 21,
+  career_ppg: 19.4,
+  career_rpg: 13.1,
+  career_apg: 6.2,
+};
+const SABONIS_DETAIL = {
+  ...SABONIS,
+  first_name: "Domantas",
+  last_name: "Sabonis",
+  team_id: KINGS.team_id,
+  height: "6-10",
+  weight: 240,
+  birth_date: "1996-05-03",
+  seasons_played: 1,
+};
+
+// Only resolved, never opened: the redirect to an accented address is the test.
+const JOKIC = {
+  player_id: "00000000-0000-4000-8000-000000000602",
+  full_name: "Nikola Jokić",
+  is_active: true,
+};
+
+const page = (data) => [200, { data, meta: { total: data.length, limit: 100, offset: 0 } }];
+
+// The sitemap's lists: one final, and the server game as the one still to play.
+const SITEMAP_FINAL = { game_id: "00000000-0000-4000-8000-000000000701", game_date: "2025-11-20" };
+const SITEMAP_UPCOMING = [...SERVER_GAMES.values()].map(({ game_id, game_date }) => ({
+  game_id,
+  game_date,
+}));
+
+function serverApi(path, search) {
+  if (path === "/seasons") return page([{ season: "2025-26" }]);
+  if (path === "/teams") return page(SERVER_TEAMS);
+  if (path === `/teams/${KINGS.team_id}`) return [200, { data: KINGS_DETAIL }];
+  if (path === "/players") {
+    // findPlayerBySlug searches the slug's last name.
+    if (search.get("search") === "sabonis") return page([SABONIS]);
+    if (search.get("search") === "nobody") return page([]);
+    if (search.get("search") === "jokic") return page([JOKIC]);
+    if (search.get("active") === "true" && !search.has("search")) return page([SABONIS]);
+  }
+  if (path === "/games") return page([SITEMAP_FINAL]);
+  if (path === "/schedule") return page(SITEMAP_UPCOMING);
+  if (path === `/players/${SABONIS.player_id}`) return [200, { data: SABONIS_DETAIL }];
+  const gameId = path.match(/^\/games\/([^/]+)$/)?.[1];
+  if (gameId && SERVER_GAMES.has(gameId)) return [200, { data: SERVER_GAMES.get(gameId) }];
+  if (gameId === MISSING_GAME_ID) return [404, { detail: "Game not found" }];
+  return [503, { detail: "Not served to the server render; the browser mock serves it." }];
+}
+
 const flags = new Map([
   ["chatbot", { enabled: true, description: "Signed-in chat at /chat.", updated_by: null }],
   ["picks", { enabled: true, description: "Signed-in game picks.", updated_by: null }],
@@ -518,6 +647,8 @@ function publicApi(path) {
   if (path === "/teams") {
     return [200, { data: TEAM_ROWS, meta: { total: TEAM_ROWS.length, limit: 30, offset: 0 } }];
   }
+  // Single-object player reads the server-render spec's page makes from the browser.
+  if (/^\/players\/[^/]+\/(trend|back-to-backs)$/.test(path)) return [200, { data: null }];
   const team = TEAM_ROWS.find((row) => path === `/teams/${row.team_id}`);
   if (team) return [200, { data: team }];
   if (path === "/query") {
@@ -537,11 +668,13 @@ const server = createServer(async (request, response) => {
     return;
   }
 
-  const { pathname } = new URL(request.url, "http://stub");
+  const { pathname, searchParams } = new URL(request.url, "http://stub");
   const body = await readJson(request);
   let result;
   if (pathname.startsWith("/__stub")) {
     result = control(pathname.slice("/__stub".length), body);
+  } else if (pathname.startsWith("/server/api/v1")) {
+    result = serverApi(pathname.slice("/server/api/v1".length), searchParams);
   } else if (pathname.startsWith("/api/v1/account")) {
     result = account(request, pathname.slice("/api/v1/account".length), body);
   } else if (pathname === "/api/v1/feedback" && request.method === "POST") {

@@ -61,9 +61,19 @@ import type {
   TeamSummary,
   WarehouseStatus,
 } from "@/lib/types";
-import { slugifyName } from "@/lib/nav";
+import { foldSlug, slugifyName } from "@/lib/nav";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+/**
+ * The browser calls the public origin. A server render goes straight to the
+ * api container when INTERNAL_API_URL is set, rather than out through Caddy
+ * and the public hostname and back in.
+ */
+function apiBase() {
+  if (typeof window === "undefined" && process.env.INTERNAL_API_URL) {
+    return process.env.INTERNAL_API_URL;
+  }
+  return process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+}
 
 export class ApiClientError extends Error {
   status: number;
@@ -101,7 +111,7 @@ function notablesQuery(params: NotablesParams, extra: Record<string, string | un
 async function fetchApi<T>(path: string, options?: RequestInit): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, {
+    res = await fetch(`${apiBase()}${path}`, {
       ...options,
       signal: options?.signal ?? AbortSignal.timeout(15_000),
       headers: {
@@ -234,7 +244,11 @@ export function queryErrorMessage(error: unknown): string {
   return "Something went wrong. Try again in a moment.";
 }
 
-async function searchPlayers(search = "", params: Omit<SearchPlayersParams, "search"> = {}) {
+async function searchPlayers(
+  search = "",
+  params: Omit<SearchPlayersParams, "search"> = {},
+  init?: RequestInit
+) {
   return asPaginated<PlayerSummary>(
     await fetchApi(
       `/api/v1/players${buildQuery({
@@ -245,13 +259,16 @@ async function searchPlayers(search = "", params: Omit<SearchPlayersParams, "sea
         sort: params.sort,
         limit: params.limit,
         offset: params.offset,
-      })}`
+      })}`,
+      init
     )
   );
 }
 
-async function findPlayerBySlug(slug: string) {
+async function findPlayerBySlug(slug: string, init?: RequestInit) {
   const normalizedSlug = slugifyName(slug);
+  // Unaccented spellings match too; the API search already folds accents.
+  const target = foldSlug(normalizedSlug);
   const suffixes = new Set(["jr", "sr", "ii", "iii", "iv"]);
   const searchTokens = normalizedSlug
     .split("-")
@@ -263,9 +280,9 @@ async function findPlayerBySlug(slug: string) {
   let offset = 0;
   let match: PlayerSummary | null = null;
   while (true) {
-    const page = await searchPlayers(search, { sort: "name", limit: pageSize, offset });
+    const page = await searchPlayers(search, { sort: "name", limit: pageSize, offset }, init);
     for (const player of page.data) {
-      if (slugifyName(player.full_name) !== normalizedSlug) continue;
+      if (foldSlug(slugifyName(player.full_name)) !== target) continue;
       if (match && match.player_id !== player.player_id) {
         throw new ApiClientError("This player name matches multiple players.", 409);
       }
@@ -326,7 +343,8 @@ export const api = {
   listPlayerValue: async (season?: string) =>
     asPaginated<PlayerValue>(await fetchApi(`/api/v1/players/value${buildQuery({ season })}`)),
 
-  getPlayer: async (id: string) => asData<PlayerDetail>(await fetchApi(`/api/v1/players/${id}`)),
+  getPlayer: async (id: string, init?: RequestInit) =>
+    asData<PlayerDetail>(await fetchApi(`/api/v1/players/${id}`, init)),
 
   getPlayerGameLog: async (id: string, params: GameLogParams = {}) =>
     asPaginated<GameLogEntry>(
@@ -371,14 +389,14 @@ export const api = {
       )
     ),
 
-  listTeams: async (params: ListTeamsParams = {}) =>
+  listTeams: async (params: ListTeamsParams = {}, init?: RequestInit) =>
     asPaginated<TeamSummary>(
-      await fetchApi(`/api/v1/teams${buildQuery({ season: params.season })}`)
+      await fetchApi(`/api/v1/teams${buildQuery({ season: params.season })}`, init)
     ),
 
-  getTeam: async (id: string, params: { season?: string } = {}) =>
+  getTeam: async (id: string, params: { season?: string } = {}, init?: RequestInit) =>
     asData<TeamDetail>(
-      await fetchApi(`/api/v1/teams/${id}${buildQuery({ season: params.season })}`)
+      await fetchApi(`/api/v1/teams/${id}${buildQuery({ season: params.season })}`, init)
     ),
 
   getTeamGames: async (id: string, params: TeamGamesParams = {}) =>
@@ -435,7 +453,7 @@ export const api = {
       )
     ),
 
-  listSeasons: async () => asSeasons(await fetchApi("/api/v1/seasons")),
+  listSeasons: async (init?: RequestInit) => asSeasons(await fetchApi("/api/v1/seasons", init)),
 
   getPlayerSeasonStats: async (id: string) =>
     asPaginated<PlayerSeasonStats>(await fetchApi(`/api/v1/players/${id}/season-stats`)),
@@ -444,7 +462,7 @@ export const api = {
 
   getFeatures: async () => asData<FeatureFlags>(await fetchApi("/api/v1/features")),
 
-  listGames: async (params: ListGamesParams = {}) =>
+  listGames: async (params: ListGamesParams = {}, init?: RequestInit) =>
     asPaginated<LeagueGame>(
       await fetchApi(
         `/api/v1/games${buildQuery({
@@ -453,7 +471,8 @@ export const api = {
           game_date: params.game_date,
           limit: params.limit ?? 10,
           offset: params.offset,
-        })}`
+        })}`,
+        init
       )
     ),
 
@@ -476,7 +495,7 @@ export const api = {
       )
     ),
 
-  listSchedule: async (params: ListScheduleParams = {}) =>
+  listSchedule: async (params: ListScheduleParams = {}, init?: RequestInit) =>
     asPaginated<ScheduledGame>(
       await fetchApi(
         `/api/v1/schedule${buildQuery({
@@ -489,7 +508,8 @@ export const api = {
           arena_city: params.arena_city,
           limit: params.limit ?? 50,
           offset: params.offset,
-        })}`
+        })}`,
+        init
       )
     ),
 
@@ -542,7 +562,8 @@ export const api = {
   getGamePlayByPlay: async (gameId: string) =>
     asPaginated<PlayByPlayEvent>(await fetchApi(`/api/v1/games/${gameId}/play-by-play`)),
 
-  getGame: async (gameId: string) => asData<GameDetail>(await fetchApi(`/api/v1/games/${gameId}`)),
+  getGame: async (gameId: string, init?: RequestInit) =>
+    asData<GameDetail>(await fetchApi(`/api/v1/games/${gameId}`, init)),
 
   getGameInjuries: async (gameId: string) =>
     asPaginated<GameInjury>(await fetchApi(`/api/v1/games/${gameId}/injuries`)),
@@ -560,7 +581,7 @@ export const api = {
   queryNlp: async (question: string, season?: string) => {
     let res: Response;
     try {
-      res = await fetch(`${API_BASE}/api/v1/query`, {
+      res = await fetch(`${apiBase()}/api/v1/query`, {
         method: "POST",
         signal: AbortSignal.timeout(15_000),
         headers: { "Content-Type": "application/json" },

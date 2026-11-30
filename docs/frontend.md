@@ -8,7 +8,9 @@ It never talks to Postgres, Cube, or MCP. Keep it that way — see `services/fro
 
 App Router, TanStack Query for fetches, UI in `src/components`, typed client in `src/lib/api.ts`.
 
-URLs come from `NEXT_PUBLIC_API_URL`, which is a **build-time ARG**. It defaults to `http://localhost:8000`; production bakes the public origin into the image. An empty value must never fall through to localhost.
+URLs come from `NEXT_PUBLIC_API_URL`, which is a **build-time ARG**. It defaults to `http://localhost:8000`; production bakes the public origin into the image. An empty value must never fall through to localhost. A render on the Next.js server calls `INTERNAL_API_URL` instead when it is set (`http://api:8000` in Compose), so server-side reads stay inside the Compose network; the admin and account clients already prefer their own server-side URLs.
+
+`/sitemap.xml` (`app/sitemap.ts`, built in `lib/sitemap.ts`) lists the fixed public pages, every team, every active player, the season's finals (dated by game date) and every game still to play (undated, since its odds and injuries change daily), about 1,700 addresses in one file. It renders per request (`connection()`) because a sitemap is otherwise prerendered at build, when there is no API to list from; the list fetches are reused for an hour, so a render costs about 20 API calls once an hour and none otherwise. A list the API can't serve is left out and logged (`Sitemap: the … list failed`) rather than failing the file. `robots.txt` points crawlers at it.
 
 The product name is **Baseline**. One header bar holds the lockup, tabs, and a last-scraped watermark from `GET /api/v1/status` — never API health.
 

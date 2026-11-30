@@ -1,6 +1,15 @@
 import { expect, test } from "@playwright/test";
 
-import { API_FAILURE_DETAIL, expectNo2010Range, mockApi, waitForApiCall } from "./helpers";
+import { SITE_URL } from "../../src/lib/site";
+
+import {
+  API_FAILURE_DETAIL,
+  expectCleanHydration,
+  expectPreviewImage,
+  expectNo2010Range,
+  mockApi,
+  waitForApiCall,
+} from "./helpers";
 
 test("players directory to profile shows remaining-contract snapshot and B2B", async ({ page }) => {
   await mockApi(page);
@@ -170,4 +179,53 @@ test("typing in the player highlight box does not redraw the plot", async ({ pag
   await page.getByLabel("Highlight a player").pressSequentially("ard");
   await expect(page.locator("svg text", { hasText: "Guard" })).toBeVisible();
   await expect(page.getByLabel("Highlight a player")).toHaveValue("");
+});
+
+// Served to the server render by tests/e2e/stub-api.mjs (no browser mock here).
+const SABONIS = "/players/domantas-sabonis";
+
+test("a player page arrives as HTML with its own title, description and content", async ({
+  request,
+}) => {
+  const response = await request.get(SABONIS);
+  expect(response.status()).toBe(200);
+  const html = await response.text();
+  expect(html).toContain("<title>Domantas Sabonis — Baseline</title>");
+  expect(html).toContain(
+    '<meta name="description" content="SAC · 19.4 PTS, 13.1 REB, 6.2 AST in 21 games this season. Game log, trends and contract."/>'
+  );
+  expect(html).toContain(`<link rel="canonical" href="${SITE_URL}${SABONIS}"/>`);
+  expect(html).toContain(">Domantas Sabonis</h1>");
+  expect(html).not.toContain("Loading player…");
+});
+
+test("a loosely spelled player slug redirects to the canonical one", async ({ request }) => {
+  const response = await request.get("/players/Domantas-Sabonis?season=2025-26", {
+    maxRedirects: 0,
+  });
+  expect(response.status()).toBe(308);
+  expect(response.headers().location).toBe(`${SABONIS}?season=2025-26`);
+});
+
+test("a plain spelling of an accented name redirects to the accented address", async ({
+  request,
+}) => {
+  const response = await request.get("/players/nikola-jokic?tab=log", { maxRedirects: 0 });
+  expect(response.status()).toBe(308);
+  // Percent-encoded: a raw "ć" is not a valid Location header.
+  expect(response.headers().location).toBe("/players/nikola-joki%C4%87?tab=log");
+});
+
+test("a missing player is a real 404", async ({ page }) => {
+  const response = await page.goto("/players/nobody");
+  expect(response?.status()).toBe(404);
+  await expect(page.getByRole("heading", { name: "404 — Page not found" })).toBeVisible();
+});
+
+test("the server-rendered player page hydrates without a mismatch", async ({ page }) => {
+  await expectCleanHydration(page, SABONIS, "Domantas Sabonis");
+});
+
+test("a player page has its own preview image", async ({ request }) => {
+  await expectPreviewImage(request, SABONIS);
 });

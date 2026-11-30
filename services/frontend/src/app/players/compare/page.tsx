@@ -398,7 +398,7 @@ function DifferenceRow({ a, b }: { a: PlayerComparison; b: PlayerComparison }) {
 }
 
 function signed(value: number, digits: number) {
-  const formatted = value.toLocaleString(undefined, {
+  const formatted = value.toLocaleString("en-US", {
     maximumFractionDigits: digits,
     minimumFractionDigits: digits,
     signDisplay: "exceptZero",

@@ -4,6 +4,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 
 import { api } from "@/lib/api";
+import { resolveSeason } from "@/lib/nav";
 
 export function useSeason() {
   const router = useRouter();
@@ -16,7 +17,7 @@ export function useSeason() {
     queryFn: () => api.listSeasons(),
   });
   const seasons = (seasonsQuery.data?.data ?? []).map((item) => item.season);
-  const season = requested && seasons.includes(requested) ? requested : (seasons[0] ?? requested);
+  const season = resolveSeason(requested, seasons);
 
   function setSeason(next: string) {
     const params = new URLSearchParams(searchParams.toString());
