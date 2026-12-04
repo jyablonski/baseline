@@ -3,6 +3,11 @@
 -- mismatch means one of them put him on the wrong roster. Inactive players
 -- are left out: the report keeps listing a waived player under the team that
 -- waived him for days after no roster lists him.
+--
+-- Warn, not error: on a trade the injury page often moves first, and failing
+-- the build would hold back gold and predictions for a day (docs/decisions/0011).
+{{ config(severity='warn') }}
+
 with injuries as (
     select * from {{ ref('fct_player_injuries') }}
 ),
