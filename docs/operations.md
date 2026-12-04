@@ -103,7 +103,7 @@ Cron carries no registry coordinates: `prod-release` writes the deployed tag to 
 
 ## Backups
 
-`make prod-db-backup` writes a `pg_dump -Fc` of the whole database to `/opt/nba/backups/daily/`, keeping `KEEP_DAILY` (7) dumps, with the first dump of each ISO week hardlinked into `weekly/` and kept for `KEEP_WEEKLY` (4) weeks. Backups are **local only** — they cover a stray `down -v`, a bad migration, or a reset run against the wrong host, not losing the VM. Copy `backups/` off the box yourself if you need that.
+`make prod-db-backup` writes a `pg_dump -Fc` of the whole warehouse database to `/opt/nba/backups/daily/`, plus one of the `umami` analytics database once it exists (`umami-*.dump`, same checks and rotation; restores never touch it), keeping `KEEP_DAILY` (7) dumps, with the first dump of each ISO week hardlinked into `weekly/` and kept for `KEEP_WEEKLY` (4) weeks. Backups are **local only** — they cover a stray `down -v`, a bad migration, or a reset run against the wrong host, not losing the VM. Copy `backups/` off the box yourself if you need that.
 
 A dump is kept only after `pg_restore --list` reads it back, and old dumps rotate only after that, so a failed run never deletes the last good one. Failure exits non-zero and posts to `SLACK_WEBHOOK_URL` when set.
 
@@ -184,6 +184,22 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://baseline.jyablonski.dev/mcp   
 A 401 is the right answer — it proves TLS terminates, Caddy routes to MCP, and auth is enforced.
 
 `prod-release` **recreates** Caddy rather than reloading it. `Caddyfile` is a single-file bind mount and `git pull` replaces the file rather than editing it in place, so the container keeps reading the original inode and `caddy reload` would faithfully reload stale config.
+
+## Analytics (Umami)
+
+Visitor analytics run in the `umami` service at `https://stats.jyablonski.dev` ([features/analytics.md](features/analytics.md)). `prod-up` starts it with the rest of the stack.
+
+First-time setup:
+
+1. Add a grey-cloud DNS record for `stats.jyablonski.dev` pointing at the VM, like `baseline`. Caddy gets its certificate the same way.
+2. Set `UMAMI_DB_PASSWORD` and `UMAMI_APP_SECRET` in `/opt/nba/.env` (both `openssl rand -hex 32`).
+3. Run `make prod-umami-db` once. It creates the `umami` role and database and revokes `CONNECT` from `PUBLIC` on both databases, so that login cannot open the warehouse. It is safe to re-run, and re-running it is how the password is rotated.
+4. Deploy. Umami creates its tables on start.
+5. Sign in at `stats.jyablonski.dev` as `admin` / `umami`. Umami makes you change the password before anything else. Add the website `baseline.jyablonski.dev`, then set its id as the `UMAMI_WEBSITE_ID` repo variable in GitHub. The next deploy ships the tracker.
+
+Daily backups dump the `umami` database beside the warehouse ([Backups](#backups)). After a `prod-db-restore`, run `make prod-umami-db` again: recreating the warehouse gives `PUBLIC` its default `CONNECT` back.
+
+To keep your own visits out, run `localStorage.setItem('umami.disabled', 1)` in the browser console on the site, once per browser.
 
 ## Also worth knowing
 

@@ -2,6 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const queryNlp = vi.fn();
+const track = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/analytics", () => ({ track }));
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/ask",
@@ -45,6 +47,7 @@ function deferred<T>() {
 describe("ask page", () => {
   beforeEach(() => {
     queryNlp.mockReset();
+    track.mockReset();
   });
 
   it("shows an empty state before the first ask", () => {
@@ -120,6 +123,8 @@ describe("ask page", () => {
     expect(queryNlp).toHaveBeenCalledTimes(2);
     expect(queryNlp).toHaveBeenNthCalledWith(1, "What is Curry's salary?", "2025-26");
     expect(queryNlp).toHaveBeenNthCalledWith(2, "What is the Warriors payroll?", "2025-26");
+    expect(track).toHaveBeenCalledTimes(2);
+    expect(track).toHaveBeenCalledWith("ask_asked", { answered: true });
   });
 
   it("clears the previous answer and shows loading on the current slot", async () => {
@@ -164,6 +169,7 @@ describe("ask page", () => {
     });
     expect(screen.getByRole("textbox", { name: "Question" })).toHaveValue("Who leads the East?");
     expect(screen.queryByText("Nothing asked yet")).not.toBeInTheDocument();
+    expect(track).toHaveBeenCalledExactlyOnceWith("ask_asked", { answered: false });
   });
 
   it("asks a follow-up in one click", async () => {

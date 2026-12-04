@@ -10,6 +10,7 @@ import {
   setTimezoneAction,
 } from "@/app/account/actions";
 import { useAccount } from "@/lib/account";
+import { track } from "@/lib/analytics";
 import type { AccountProfile, Follow } from "@/lib/types";
 
 const PROFILE_KEY = ["account-profile"];
@@ -66,7 +67,10 @@ export function useProfile() {
       if (!result.ok) throw new Error(result.message);
       return result.data;
     },
-    onSuccess: storeFollows,
+    onSuccess: (follows: Follow[], { following }) => {
+      storeFollows(follows);
+      track(following ? "team_followed" : "team_unfollowed");
+    },
   });
 
   // Arrows on Account move one team at a time; the reply is the saved order.

@@ -26,6 +26,9 @@
 #
 # Layout: $BACKUP_DIR/daily/nba-<UTC timestamp>.dump, plus a hardlink in
 # $BACKUP_DIR/weekly/ for the first dump of each ISO week (no extra disk).
+# When the `umami` analytics database exists (docs/features/analytics.md) it is
+# dumped beside it as umami-<UTC timestamp>.dump, with the same checks and
+# rotation. Restores never touch it: they glob nba-*.dump only.
 # Exit 0 = new verified dump written. Non-zero = no new dump; Slack alert posted.
 set -euo pipefail
 
@@ -77,46 +80,72 @@ fi
 mkdir -p "$BACKUP_DIR/daily" "$BACKUP_DIR/weekly" || fail "cannot create ${BACKUP_DIR}"
 
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-final="$BACKUP_DIR/daily/nba-${stamp}.dump"
-# Dot-prefixed so rotation (which globs nba-*.dump) can never count or delete it.
-tmp="$BACKUP_DIR/daily/.nba-${stamp}.dump.tmp"
+week="$(date -u +%G-W%V)"
+tmp=""
 trap 'rm -f "$tmp"' EXIT
 
-echo "==> pg_dump -> ${final}"
-if ! $COMPOSE exec -T postgres \
-  sh -c 'pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' >"$tmp"; then
-  fail "pg_dump exited non-zero in compose project ${COMPOSE_PROJECT_NAME} (is postgres running?)"
-fi
+# Dump one database to $BACKUP_DIR/daily/<prefix>-<stamp>.dump, verify it reads
+# back (and contains $expect_schema, if given), then add the weekly hardlink.
+dump_database() {
+  local prefix="$1" database="$2" expect_schema="$3"
+  local final="$BACKUP_DIR/daily/${prefix}-${stamp}.dump"
+  # Dot-prefixed so rotation (which globs <prefix>-*.dump) can never count or delete it.
+  tmp="$BACKUP_DIR/daily/.${prefix}-${stamp}.dump.tmp"
 
-# An empty or truncated archive is the failure worth catching: pg_dump can die
-# mid-stream (OOM, disk full) after writing a valid header.
-if ! toc="$($COMPOSE exec -T postgres pg_restore --list <"$tmp" 2>&1)"; then
-  fail "pg_restore --list could not read the new dump: ${toc}"
-fi
-if ! grep -q 'SCHEMA - source' <<<"$toc"; then
-  fail "new dump has no source schema; refusing to keep it"
-fi
-table_count="$(grep -c ' TABLE DATA ' <<<"$toc" || true)"
+  echo "==> pg_dump ${database:-warehouse} -> ${final}"
+  if ! $COMPOSE exec -T -e DUMP_DB="$database" postgres \
+    sh -c 'pg_dump -Fc -U "$POSTGRES_USER" -d "${DUMP_DB:-$POSTGRES_DB}"' >"$tmp"; then
+    fail "pg_dump of ${database} exited non-zero in compose project ${COMPOSE_PROJECT_NAME} (is postgres running?)"
+  fi
 
-mv "$tmp" "$final"
-size="$(du -h "$final" | cut -f1)"
-echo "==> verified: ${table_count} tables, ${size}"
+  # An empty or truncated archive is the failure worth catching: pg_dump can die
+  # mid-stream (OOM, disk full) after writing a valid header.
+  local toc
+  if ! toc="$($COMPOSE exec -T postgres pg_restore --list <"$tmp" 2>&1)"; then
+    fail "pg_restore --list could not read the new ${prefix} dump: ${toc}"
+  fi
+  if [[ -n "$expect_schema" ]] && ! grep -q "SCHEMA - ${expect_schema}" <<<"$toc"; then
+    fail "new ${prefix} dump has no ${expect_schema} schema; refusing to keep it"
+  fi
+  local table_count
+  table_count="$(grep -c ' TABLE DATA ' <<<"$toc" || true)"
 
-week="$(date -u +%G-W%V)"
-if ! compgen -G "$BACKUP_DIR/weekly/nba-${week}-*.dump" >/dev/null; then
-  ln "$final" "$BACKUP_DIR/weekly/nba-${week}-${stamp}.dump"
-  echo "==> weekly copy for ${week}"
+  mv "$tmp" "$final"
+  tmp=""
+  echo "==> verified: ${table_count} tables, $(du -h "$final" | cut -f1)"
+
+  if ! compgen -G "$BACKUP_DIR/weekly/${prefix}-${week}-*.dump" >/dev/null; then
+    ln "$final" "$BACKUP_DIR/weekly/${prefix}-${week}-${stamp}.dump"
+    echo "==> weekly copy for ${week}"
+  fi
+}
+
+# Empty DUMP_DB falls back to the warehouse ($POSTGRES_DB) inside the container.
+dump_database nba "" source
+
+# Absent locally and until `make prod-umami-db` has run; that is not a failure.
+# A query that errors is, or the analytics dump would be skipped silently.
+if ! has_umami="$(echo "SELECT count(*) FROM pg_database WHERE datname = 'umami'" |
+  $COMPOSE exec -T postgres sh -c 'psql -tAq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"')"; then
+  fail "could not check for the umami database"
+fi
+if [[ "$has_umami" == "1" ]]; then
+  dump_database umami umami ""
+else
+  echo "==> no umami database; skipping the analytics dump"
 fi
 
 # Newest first by name (timestamps sort lexically); drop everything past KEEP.
 rotate() {
-  local dir="$1" keep="$2" old
+  local dir="$1" keep="$2" prefix="$3" old
   while IFS= read -r old; do
     echo "==> rotate out ${old}"
     rm -f -- "$old"
-  done < <(find "$dir" -maxdepth 1 -name 'nba-*.dump' -printf '%f\n' | sort -r | tail -n +"$((keep + 1))" | sed "s|^|$dir/|")
+  done < <(find "$dir" -maxdepth 1 -name "${prefix}-*.dump" -printf '%f\n' | sort -r | tail -n +"$((keep + 1))" | sed "s|^|$dir/|")
 }
-rotate "$BACKUP_DIR/daily" "$KEEP_DAILY"
-rotate "$BACKUP_DIR/weekly" "$KEEP_WEEKLY"
+for prefix in nba umami; do
+  rotate "$BACKUP_DIR/daily" "$KEEP_DAILY" "$prefix"
+  rotate "$BACKUP_DIR/weekly" "$KEEP_WEEKLY" "$prefix"
+done
 
-echo "backup-postgres: ok (${final})"
+echo "backup-postgres: ok (${stamp})"

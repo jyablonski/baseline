@@ -22,8 +22,11 @@ ARG NEXT_PUBLIC_API_URL=http://localhost:8000
 # Baked at build time: next inlines NEXT_PUBLIC_* into the client bundle, so the
 # running container cannot pick this up from the environment later.
 ARG NEXT_PUBLIC_GIT_SHA=dev
+# Empty = no analytics script in this build (docs/features/analytics.md).
+ARG NEXT_PUBLIC_UMAMI_WEBSITE_ID=
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
     NEXT_PUBLIC_GIT_SHA=$NEXT_PUBLIC_GIT_SHA \
+    NEXT_PUBLIC_UMAMI_WEBSITE_ID=$NEXT_PUBLIC_UMAMI_WEBSITE_ID \
     NEXT_TELEMETRY_DISABLED=1 \
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 COPY --from=deps /app/node_modules ./node_modules

@@ -145,6 +145,7 @@ Each row in `source.chat_usage` records which one answered in `backend` (`llm` o
 
 ## Invariants
 
+- Each Ask and Chat question is counted as an analytics event (`ask_asked`, `chat_asked`) carrying only whether it was answered. The question text never leaves the page for analytics ([analytics.md](analytics.md)).
 - **No gold-SQL fallback**, and neither backend writes or runs SQL. `query_cube` is Cube query JSON only.
 - Tools are added or changed only in `lib/baseline-analytics` (`tools.py`), never in `services/api` or `services/mcp`.
 - The rules backend is the public default; the LLM path is opt-in and off in production ([0006](../decisions/0006-ask-rules-backend-default.md)).

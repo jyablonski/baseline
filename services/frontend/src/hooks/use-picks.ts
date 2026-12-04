@@ -9,6 +9,7 @@ import {
   type ActionResult,
 } from "@/app/account/actions";
 import { useAccount, useFeatures } from "@/lib/account";
+import { track } from "@/lib/analytics";
 import type { PickSheet } from "@/lib/types";
 
 const PICK_SHEET_KEY = ["pick-sheet"];
@@ -40,11 +41,17 @@ export function usePicks() {
   const save = useMutation({
     mutationFn: async (pick: { gameId: string; teamId: string; stake: number | null }) =>
       unwrap(await savePickAction(pick.gameId, pick.teamId, pick.stake)),
-    onSuccess,
+    onSuccess: (sheet: PickSheet) => {
+      onSuccess(sheet);
+      track("pick_saved");
+    },
   });
   const remove = useMutation({
     mutationFn: async (gameId: string) => unwrap(await removePickAction(gameId)),
-    onSuccess,
+    onSuccess: (sheet: PickSheet) => {
+      onSuccess(sheet);
+      track("pick_removed");
+    },
   });
 
   return {

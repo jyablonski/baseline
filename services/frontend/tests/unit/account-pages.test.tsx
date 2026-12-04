@@ -45,6 +45,8 @@ vi.mock("@/lib/account", () => ({
   useFeatures: () => state.flags,
 }));
 vi.mock("@/app/account/actions", () => actions);
+const track = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/analytics", () => ({ track }));
 
 const game = {
   game_id: "g-1",
@@ -457,6 +459,7 @@ describe("games page picks", () => {
       )
     );
     expect(actions.savePickAction).toHaveBeenCalledWith("g-1", "home", null);
+    expect(track).toHaveBeenCalledExactlyOnceWith("pick_saved");
   });
 
   it("adds a stake to a saved pick from a popover on the game", async () => {
@@ -523,6 +526,7 @@ describe("games page picks", () => {
       expect(screen.queryByRole("button", { name: /Clear pick/ })).not.toBeInTheDocument()
     );
     expect(actions.removePickAction).toHaveBeenCalledWith("g-1");
+    expect(track).toHaveBeenCalledExactlyOnceWith("pick_removed");
   });
 });
 
@@ -1162,6 +1166,10 @@ describe("chat page", () => {
     expect(screen.getByText("No rows behind this answer.")).toBeInTheDocument();
     await send("And second?");
     expect(await screen.findByRole("alert")).toHaveTextContent("did not respond");
+    expect(track.mock.calls).toEqual([
+      ["chat_asked", { answered: true }],
+      ["chat_asked", { answered: false }],
+    ]);
     // The failed question took no turn.
     expect(screen.getByTestId("chat-turns")).toHaveTextContent("Question 2 of 6");
     await send("Second in the West?");
@@ -1289,6 +1297,7 @@ describe("account page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Unfollow Denver Nuggets" }));
     await waitFor(() => expect(screen.getAllByTestId("followed-team")).toHaveLength(1));
     expect(actions.setTeamFollowAction).toHaveBeenCalledWith("den", false);
+    expect(track).toHaveBeenCalledExactlyOnceWith("team_unfollowed");
     expect(screen.getByText(/the teams you follow, and your time zone/)).toBeInTheDocument();
   });
 
@@ -1307,6 +1316,7 @@ describe("account page", () => {
     fireEvent.keyDown(search, { key: "Enter" });
     await waitFor(() => expect(screen.getAllByTestId("followed-team")).toHaveLength(1));
     expect(actions.setTeamFollowAction).toHaveBeenCalledWith("bos", true);
+    expect(track).toHaveBeenCalledExactlyOnceWith("team_followed");
     // The box clears once the follow lands, and a followed team is no longer offered.
     expect(search).toHaveValue("");
     fireEvent.change(search, { target: { value: "bos" } });

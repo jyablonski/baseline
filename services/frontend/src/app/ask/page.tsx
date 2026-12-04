@@ -7,6 +7,7 @@ import { useMutation } from "@tanstack/react-query";
 import { EmptyState, ErrorState, LoadingState } from "@/components/query-state";
 import { ResultTable } from "@/components/result-table";
 import { useSeason } from "@/hooks/use-season";
+import { track } from "@/lib/analytics";
 import { api, queryErrorMessage } from "@/lib/api";
 import { ASK_SUGGESTIONS, MAX_ASK_QUESTION_CHARS, entityHref, entityKindLabel } from "@/lib/ask";
 import type { NlpEntity, NlpQueryResponse } from "@/lib/types";
@@ -46,7 +47,9 @@ function AskPanel() {
     try {
       const result = await mutation.mutateAsync(trimmed);
       setTurn({ question: trimmed, result });
+      track("ask_asked", { answered: true });
     } catch (error) {
+      track("ask_asked", { answered: false });
       setTurn({
         question: trimmed,
         error: queryErrorMessage(error),

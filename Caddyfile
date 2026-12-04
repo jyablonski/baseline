@@ -40,6 +40,16 @@ baseline.jyablonski.dev {
 	}
 }
 
+# Visitor analytics (docs/features/analytics.md): Umami's dashboard, its
+# tracker script and its collect endpoint. A separate host because Umami's
+# endpoints live under /api/*, which the block above sends to FastAPI. Needs a
+# grey-cloud DNS record pointing at this VM, like baseline. Umami has its own
+# login; it is not the Baseline admin gate.
+stats.jyablonski.dev {
+	encode gzip zstd
+	reverse_proxy umami:3000
+}
+
 # Legacy hostname. Kept here rather than as a Cloudflare Bulk Redirect so the
 # rule is version-controlled beside the site it points at.
 #
