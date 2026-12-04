@@ -55,6 +55,7 @@ The form posts to a server action, which reads the visitor's address from the fi
 
 ## Gotchas
 
+- A stored report is counted as a `feedback_sent` analytics event with its kind only, never the message, email or page ([analytics.md](analytics.md)).
 - The per-address limit relies on Caddy replacing any `X-Forwarded-For` a client sends, which it does with no `trusted_proxies` set. If a CDN or proxy is ever put in front of Caddy, every visitor would arrive from the proxy's address; `clientIpFrom` in `lib/feedback.ts` is the line to change.
 - With no forwarding header at all (local `next dev` behind nothing), every sender shares one `unknown` bucket: stricter than intended, never looser.
 - Rotating `ACCOUNTS_API_TOKEN` restarts every address's hourly count, because it keys the hash.

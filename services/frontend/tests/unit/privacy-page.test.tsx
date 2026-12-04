@@ -29,6 +29,7 @@ describe("privacy page", () => {
 
     expect(screen.getByRole("heading", { name: "Privacy" })).toBeInTheDocument();
     expect(headings()).toEqual([
+      "Counting visits",
       "What is kept when you sign in",
       "Cookies",
       "Feedback",
@@ -38,9 +39,10 @@ describe("privacy page", () => {
     expect(policy).not.toHaveTextContent(/chat/i);
     expect(policy).toHaveTextContent(/make picks or follow teams\./);
     expect(policy).toHaveTextContent(/The teams you follow, if any\./);
-    expect(policy).toHaveTextContent(
-      /nothing is collected about visitors who do not sign in, unless they send feedback/
-    );
+    expect(policy).toHaveTextContent(/Visits are counted anonymously, without cookies/);
+    expect(policy).toHaveTextContent(/your IP address is not stored/);
+    expect(policy).toHaveTextContent(/Not what you picked, asked or wrote, and not who you are\./);
+    expect(policy).toHaveTextContent(/turn on Do Not Track/);
     expect(policy).toHaveTextContent(/one-way hash of your IP address/);
     expect(policy).toHaveTextContent(/The address itself is not stored/);
     expect(within(policy).getByRole("link", { name: "feedback page" })).toHaveAttribute(

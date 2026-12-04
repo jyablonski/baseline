@@ -10,6 +10,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/query-state";
 import { ResultTable } from "@/components/result-table";
 import { useSeason } from "@/hooks/use-season";
 import { useAccount, useFeatures } from "@/lib/account";
+import { track } from "@/lib/analytics";
 import { askDisplayRows, askTableColumns } from "@/lib/ask-table";
 import { CHAT_STARTERS, followUps, sourceLabel } from "@/lib/chat";
 import type { ChatQuota, ChatReply, ChatTurn } from "@/lib/types";
@@ -163,6 +164,7 @@ function Conversation() {
         ? { question: asked, reply: result.data }
         : { question: asked, error: result.message },
     ]);
+    track("chat_asked", { answered: result.ok });
     if (result.ok) {
       queryClient.setQueryData<ChatQuota>(["chat-quota"], result.data.quota);
     } else {

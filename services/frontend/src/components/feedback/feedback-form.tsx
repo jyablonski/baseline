@@ -6,6 +6,7 @@ import { sendFeedbackAction, type FeedbackState } from "@/app/feedback/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useFeatures } from "@/lib/account";
+import { track } from "@/lib/analytics";
 import { CONTACT_EMAIL } from "@/lib/contact";
 import {
   FEEDBACK_KINDS,
@@ -17,7 +18,14 @@ import {
 const IDLE: FeedbackState = { status: "idle" };
 
 export function FeedbackForm({ kind, pagePath }: { kind: FeedbackKind; pagePath: string | null }) {
-  const [state, formAction, pending] = useActionState(sendFeedbackAction, IDLE);
+  const [state, formAction, pending] = useActionState(
+    async (previous: FeedbackState, form: FormData) => {
+      const next = await sendFeedbackAction(previous, form);
+      if (next.status === "sent") track("feedback_sent", { kind: String(form.get("kind")) });
+      return next;
+    },
+    IDLE
+  );
   // Controlled, because React resets a form after its action runs and a
   // refused send must not clear what was typed.
   const [chosenKind, setChosenKind] = useState(kind);

@@ -32,6 +32,12 @@ variable "GIT_SHA" {
   default = "dev"
 }
 
+# Umami's website id for the analytics script (docs/features/analytics.md).
+# CI passes the UMAMI_WEBSITE_ID repo variable; empty builds ship no script.
+variable "UMAMI_WEBSITE_ID" {
+  default = ""
+}
+
 # Registry builds also move `:latest` so `make prod-pull` has a default tag;
 # the immutable `:<sha>` tag is what a deploy (and a rollback) pins.
 function "tags" {
@@ -79,6 +85,7 @@ target "frontend" {
   args = {
     NEXT_PUBLIC_API_URL = NEXT_PUBLIC_API_URL
     NEXT_PUBLIC_GIT_SHA = GIT_SHA
+    NEXT_PUBLIC_UMAMI_WEBSITE_ID = UMAMI_WEBSITE_ID
   }
 }
 

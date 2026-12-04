@@ -88,6 +88,29 @@ KEEP_DAILY=2 ./scripts/backup-postgres.sh >/dev/null
 assert_eq "daily dumps after rotation" 2 "$(count_dumps "$BACKUP_DIR/daily")"
 assert_eq "old fixtures rotated out" 0 "$(find "$BACKUP_DIR/daily" -name 'nba-2020*' | wc -l)"
 
+echo "==> the analytics database is created idempotently and shut out of the warehouse"
+export UMAMI_DB_PASSWORD="test_umami_password_0123456789"
+psql_query "CREATE ROLE reader LOGIN" >/dev/null
+./scripts/create-umami-db.sh >/dev/null
+./scripts/create-umami-db.sh >/dev/null
+assert_eq "umami database" 1 "$(psql_query "SELECT count(*) FROM pg_database WHERE datname = 'umami'")"
+assert_eq "umami cannot open the warehouse" f "$(psql_query "SELECT has_database_privilege('umami', current_database(), 'CONNECT')")"
+assert_eq "other login roles keep the warehouse" t "$(psql_query "SELECT has_database_privilege('reader', current_database(), 'CONNECT')")"
+$COMPOSE exec -T -e PGPASSWORD="$UMAMI_DB_PASSWORD" postgres \
+  psql -X -q -h 127.0.0.1 -U umami -d umami -v ON_ERROR_STOP=1 \
+  -c "CREATE TABLE website (id int PRIMARY KEY); INSERT INTO website VALUES (1);" >/dev/null
+assert_eq "umami owns its database" 1 "$($COMPOSE exec -T -e PGPASSWORD="$UMAMI_DB_PASSWORD" postgres \
+  psql -X -A -t -h 127.0.0.1 -U umami -d umami -c 'SELECT count(*) FROM website')"
+UMAMI_DB_PASSWORD="short" ./scripts/create-umami-db.sh >/dev/null 2>&1 && status=0 || status=$?
+assert_eq "weak password refused" 2 "$status"
+
+echo "==> backup dumps the analytics database beside the warehouse"
+before="$(count_dumps "$BACKUP_DIR/daily")"
+./scripts/backup-postgres.sh >/dev/null
+assert_eq "warehouse dumps" "$((before + 1))" "$(count_dumps "$BACKUP_DIR/daily")"
+assert_eq "umami dumps" 1 "$(find "$BACKUP_DIR/daily" -maxdepth 1 -name 'umami-*.dump' | wc -l)"
+assert_eq "umami weekly link" 1 "$(find "$BACKUP_DIR/weekly" -maxdepth 1 -name 'umami-*.dump' | wc -l)"
+
 echo "==> restore-test restores the newest dump into a scratch container"
 out="$(./scripts/restore-postgres.sh 2>&1)" && status=0 || status=$?
 assert_eq "restore-test exit" 0 "$status"

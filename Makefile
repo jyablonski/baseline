@@ -8,7 +8,7 @@
 	prod-pipeline-status prod-pipeline-enable prod-pipeline-disable prod-refresh prod-refresh-daily-once \
 	prod-health prod-smoke prod-prune prod-check-freshness check-freshness prod-caddy-reload catch-up prod-catch-up \
 	prod-scrape prod-ml prod-ml-backfill prod-ml-train prod-ml-snapshot admin-jobs prod-admin-jobs test-admin-jobs quality \
-	db-backup prod-db-backup db-restore-test db-restore prod-db-restore test-backups
+	db-backup prod-db-backup db-restore-test db-restore prod-db-restore test-backups prod-umami-db
 
 COMPOSE ?= docker compose
 TILT ?= tilt
@@ -58,8 +58,8 @@ up: ## Start the stack with Tilt (hot reload)
 prod-config: ## Validate prod overlay
 	$(COMPOSE_PROD) config
 
-prod-up: ## Runtime images + cube + caddy (needs DOCKER_TARGET=runtime)
-	DOCKER_TARGET=runtime $(COMPOSE_PROD) up -d postgres api frontend mcp cube caddy
+prod-up: ## Runtime images + cube + umami + caddy (needs DOCKER_TARGET=runtime)
+	DOCKER_TARGET=runtime $(COMPOSE_PROD) up -d postgres api frontend mcp cube umami caddy
 
 prod-migrate: ## Alembic upgrade head via prod overlay (one-shot; does not recreate postgres)
 	DOCKER_TARGET=runtime $(COMPOSE_PROD) run --rm --no-deps migrate alembic upgrade head
@@ -113,7 +113,7 @@ prod-build: ## Build runtime images on this machine (on-box deploy path)
 	DOCKER_TARGET=runtime $(COMPOSE_PROD) build --parallel 1 api frontend migrate mcp cube scraper dbt ml
 
 prod-pull: ## Pull prebuilt runtime images (registry deploy path; needs IMAGE_PREFIX)
-	$(COMPOSE_PROD) pull postgres caddy migrate api frontend mcp cube scraper dbt ml
+	$(COMPOSE_PROD) pull postgres caddy umami migrate api frontend mcp cube scraper dbt ml
 
 # `compose run` resolves a tag from the local store and never contacts the
 # registry, so a refresh between deploys would otherwise keep running whatever
@@ -229,6 +229,11 @@ db-restore: ## Replace the live DB from DUMP=... (needs CONFIRM_RESTORE=RESTORE)
 
 prod-db-restore: ## Replace the production DB from DUMP=... (needs CONFIRM_RESTORE=RESTORE)
 	COMPOSE="$(COMPOSE_PROD)" RESTORE_TARGET=live ./scripts/restore-postgres.sh $(DUMP)
+
+# One-off before the first deploy that starts umami; safe to re-run (it also
+# re-applies UMAMI_DB_PASSWORD). db/init.sql only runs on an empty volume.
+prod-umami-db: ## Create the umami role and database on the production Postgres
+	COMPOSE="$(COMPOSE_PROD)" ./scripts/create-umami-db.sh
 
 test-backups: ## E2E backup + restore against a throwaway compose project
 	./scripts/test-backups.sh

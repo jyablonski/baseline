@@ -50,6 +50,7 @@ The `images` job runs `docker buildx bake --push prod` ([docker-bake.hcl](../doc
 - **arm64 runner.** The VM is ARM (OCI Ampere A1), so images build natively on `ubuntu-24.04-arm`. Emulating ARM is about 10x slower.
 - **Tagged by commit.** Images push as `ghcr.io/<owner>/nba-<service>:<sha>` and `:latest`. Deploys use the sha, so you always know what's live.
 - **Sha baked in.** The frontend compiles in `NEXT_PUBLIC_GIT_SHA`, which the `/about` page links and the smoke test checks.
+- **Analytics id baked in.** The frontend also compiles in `NEXT_PUBLIC_UMAMI_WEBSITE_ID` from the `UMAMI_WEBSITE_ID` repo variable. Unset ships no analytics script ([features/analytics.md](features/analytics.md)). Umami itself is an upstream image, so it is pulled on the server, not baked.
 
 Building in CI keeps the work off the 12 GB VM, where a 2-4 GB Next.js build would compete with the live site.
 

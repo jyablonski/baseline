@@ -1,4 +1,5 @@
 import { signIn } from "@/auth";
+import { withSignInMarker } from "@/lib/analytics";
 
 // Each provider's own mark and colours, per their sign-in branding rules, so
 // these are fixed values and deliberately not theme tokens.
@@ -57,7 +58,9 @@ export function SignInButtons({ redirectTo }: { redirectTo: string }) {
           key={provider.id}
           action={async () => {
             "use server";
-            await signIn(provider.id, { redirectTo });
+            // The marker lets SignInTracker count a completed sign-in: the
+            // OAuth round trip leaves the site, so nothing client-side sees it.
+            await signIn(provider.id, { redirectTo: withSignInMarker(redirectTo, provider.id) });
           }}
         >
           <button

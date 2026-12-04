@@ -151,14 +151,18 @@ describe("AdminTable", () => {
 });
 
 describe("SignInButtons", () => {
-  it("starts the chosen provider's sign-in and returns to the given page", async () => {
+  it("starts the chosen provider's sign-in and returns to the given page, marked for analytics", async () => {
     render(<SignInButtons redirectTo="/picks" />);
     const github = screen.getByRole("button", { name: "Sign in with GitHub" });
     const google = screen.getByRole("button", { name: "Sign in with Google" });
     fireEvent.submit(google.closest("form") as HTMLFormElement);
-    await waitFor(() => expect(signIn).toHaveBeenCalledWith("google", { redirectTo: "/picks" }));
+    await waitFor(() =>
+      expect(signIn).toHaveBeenCalledWith("google", { redirectTo: "/picks?signed_in=google" })
+    );
     fireEvent.submit(github.closest("form") as HTMLFormElement);
-    await waitFor(() => expect(signIn).toHaveBeenCalledWith("github", { redirectTo: "/picks" }));
+    await waitFor(() =>
+      expect(signIn).toHaveBeenCalledWith("github", { redirectTo: "/picks?signed_in=github" })
+    );
   });
 });
 

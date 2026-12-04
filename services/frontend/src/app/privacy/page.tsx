@@ -12,13 +12,34 @@ export default function PrivacyPage() {
       <header>
         <h1 className="type-page">Privacy</h1>
         <p className="type-prose mt-1">
-          Baseline can be read without an account, and nothing is collected about visitors who do
-          not sign in, unless they send feedback. There are no analytics, advertising or tracking
-          scripts on this site.
+          Baseline can be read without an account. Visits are counted anonymously, without cookies,
+          and there is no advertising or cross-site tracking.
         </p>
-        <p className="type-prose mt-1 text-ink-2">Effective November 19, 2026.</p>
+        <p className="type-prose mt-1 text-ink-2">Effective December 4, 2026.</p>
       </header>
 
+      <Section title="Counting visits">
+        <p>
+          To see how many people use Baseline and which pages they read, visits are counted with
+          Umami, run on Baseline&apos;s own server. For each visit it keeps:
+        </p>
+        <ul className="mt-3 list-disc space-y-2 pl-5">
+          <li>The pages opened, without their query strings, and the site you came from.</li>
+          <li>Browser, operating system, device type, screen size and language.</li>
+          <li>An approximate location: country, region and city.</li>
+          <li>
+            That an action happened, such as a pick saved, a question asked, a team followed,
+            feedback sent or a sign-in, and which kind. Not what you picked, asked or wrote, and not
+            who you are.
+          </li>
+        </ul>
+        <p className="mt-3">
+          No cookie is set, and your IP address is not stored. Visits are grouped by an anonymous id
+          that changes every month, so they cannot be followed from one month to the next or linked
+          to your account. Nothing is shared with anyone else. To be left out, turn on Do Not Track
+          in your browser, or block the script; the site works the same either way.
+        </p>
+      </Section>
       <Section title="What is kept when you sign in">
         <p>
           Signing in with GitHub or Google is optional and is only needed to make picks

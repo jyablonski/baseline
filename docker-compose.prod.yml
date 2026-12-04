@@ -33,6 +33,7 @@ services:
       args:
         NEXT_PUBLIC_API_URL: ${PUBLIC_URL:-https://baseline.jyablonski.dev}
         NEXT_PUBLIC_GIT_SHA: ${GIT_SHA:-dev}
+        NEXT_PUBLIC_UMAMI_WEBSITE_ID: ${UMAMI_WEBSITE_ID:-}
     environment:
       NEXT_PUBLIC_API_URL: ${PUBLIC_URL:-https://baseline.jyablonski.dev}
       # Only prod has a runner draining source.admin_jobs (cron -> prod-admin-jobs).
@@ -79,6 +80,32 @@ services:
       # Cube instance, no pre-aggregations. Adding either would need a real
       # cubestore service.
       CUBEJS_CACHE_AND_QUEUE_DRIVER: memory
+
+  # Visitor analytics behind https://stats.jyablonski.dev (docs/features/analytics.md).
+  # Upstream image, pinned; not baked in CI. Its own `umami` database and role
+  # on the shared Postgres, created once by `make prod-umami-db`. Not
+  # published: Caddy is the only way in.
+  umami:
+    image: ghcr.io/umami-software/umami:3.5.1
+    mem_limit: 512m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://umami:${UMAMI_DB_PASSWORD:-}@postgres:5432/umami
+      APP_SECRET: ${UMAMI_APP_SECRET:-}
+      # Must match UMAMI_SCRIPT_URL in services/frontend/src/lib/analytics.ts.
+      TRACKER_SCRIPT_NAME: s.js
+      # Caddy replaces any client-sent X-Forwarded-For with the real address.
+      # Without this Umami takes the leftmost entry, which a client controls.
+      TRUSTED_PROXIES: private
+      DISABLE_TELEMETRY: "1"
+      DISABLE_UPDATES: "1"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:3000/api/heartbeat || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
 
   caddy:
     image: caddy:2-alpine

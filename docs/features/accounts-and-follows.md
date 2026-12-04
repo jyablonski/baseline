@@ -53,6 +53,7 @@ The browser never calls `/api/v1/account/*`. A Next.js server action checks the 
 
 ## Gotchas
 
+- `SignInButtons` adds `?signed_in=<provider>` to the return path so a completed sign-in can be counted, and the first page after the redirect strips it again ([analytics.md](analytics.md#sign-ins)). Following and unfollowing a team are counted too, without the team.
 - A reorder must name every followed team (409 otherwise); a new follow goes last.
 - `user_follows` stores the team's Baseline UUID, checked against `gold.dim_teams` when written, so it survives dbt rebuilds. The table also allows players, which are not offered yet.
 
