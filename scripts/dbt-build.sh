@@ -49,11 +49,15 @@ set -e
 
 # "<resource_type> <name>", first occurrence only: dbt prints each failure once
 # as it happens and again in the end-of-run summary.
+# Lines it must match (keep the space after "in"; #62 dropped it and nothing matched):
+#   Failure in test assert_x (tests/assert_x.sql)
+#   Database Error in model fct_y (models/marts/fct_y.sql)
+#   [ERROR]: in test assert_z (tests/assert_z.sql)        <- dbt 1.12+
 all_failed=()
 if [[ "$DBT_EXIT" -ne 0 ]]; then
   mapfile -t all_failed < <(
     sed -e 's/\x1b\[[0-9;]*m//g' "$LOG_FILE" \
-      | sed -nE 's/.*(Failure|Error|\[ERROR\]:) in(model|test|seed|snapshot|unit_test) ([^ ]+).*/\2 \3/p' \
+      | sed -nE 's/.*(Failure|Error|\[ERROR\]:) in (model|test|seed|snapshot|unit_test) ([^ ]+).*/\2 \3/p' \
       | awk '!seen[$0]++'
   )
 fi

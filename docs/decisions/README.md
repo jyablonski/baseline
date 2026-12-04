@@ -16,3 +16,4 @@ Each record has a status (`Accepted`, or `Superseded by NNNN`), the date it was 
 | [0008](0008-trend-baseline-and-noise.md)         | Trends compare with the previous 20 games this season, and count a change only past the usual swings |
 | [0009](0009-active-means-on-a-roster.md)         | A player is active, and on a team, only as a current roster says                                     |
 | [0010](0010-cookieless-self-hosted-analytics.md) | Visitor analytics are cookieless and self-hosted (Umami)                                             |
+| [0011](0011-injury-roster-mismatch-warns.md)     | An injury-report team that disagrees with the roster warns rather than failing dbt                   |

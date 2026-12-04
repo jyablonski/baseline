@@ -22,7 +22,9 @@ from scrapers.odds import _load_team_and_game_lookup, match_odds_game_id, parse_
 
 logger = logging.getLogger(__name__)
 
-ESPN_SCOREBOARD_URL = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard"
+# site.web.api, not site.api: Akamai in front of site.api answers 403 to the
+# OCI host's IP range, whatever the User-Agent. Same path, same payload.
+ESPN_SCOREBOARD_URL = "https://site.web.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard"
 ESPN_REQUEST_TIMEOUT = 30
 # Today plus two weeks, one request per day. A week was too short: the schedule
 # page runs well past it, and before opening night a week ahead is all
