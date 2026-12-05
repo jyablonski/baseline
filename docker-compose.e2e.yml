@@ -2,7 +2,7 @@
 # Host-native arch only (same as docker-compose.yml). No platform pin.
 services:
   postgres:
-    image: postgres:16.15-alpine
+    image: postgres:16.16-alpine
     environment:
       POSTGRES_DB: nba
       POSTGRES_USER: nba_user
