@@ -58,8 +58,10 @@ inner join staged_players
     on players.player_id = staged_players.player_id
 where
     players.team_id is distinct from latest_game_logs.team_id
-    -- A same-day move counts: the roster scrape runs before that night's games.
+    -- A move dated the same day as the game does not excuse it: the 12:00 UTC
+    -- refresh scrapes rosters before that day's games, so he played for the old
+    -- team after the roster had moved him.
     and (
         staged_players.team_changed_at is null
-        or staged_players.team_changed_at::date < latest_game_logs.game_date
+        or staged_players.team_changed_at::date <= latest_game_logs.game_date
     )

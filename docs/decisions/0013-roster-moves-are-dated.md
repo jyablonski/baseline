@@ -9,7 +9,7 @@
 ## Decision
 
 - `source.players.team_changed_at` records when a roster scrape last moved a player from one team to another (`ensure_player(..., from_roster=True)`). Filling an empty team or re-listing the same team does not set it.
-- The test exempts a player whose `team_changed_at` is on or after his latest game date, and no longer reads the transactions log. It fails the build on any other mismatch.
+- The test exempts a player whose `team_changed_at` falls on a later date than his latest game (the roster scrape runs at 12:00 UTC, before that day's games), and no longer reads the transactions log. It fails the build on any other mismatch.
 - Migration `0032` stamps active players who already differed from their latest box score with the migration time, since those moves can only have come from the roster scrape.
 
 ## Consequences
