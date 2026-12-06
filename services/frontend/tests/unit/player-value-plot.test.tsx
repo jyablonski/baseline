@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("recharts", async () => {
@@ -54,12 +55,46 @@ function page(data: PlayerValue[]) {
   return { data, meta: { total: data.length, limit: Math.max(data.length, 1), offset: 0 } };
 }
 
-function renderPlot(props: { season?: string; enabled?: boolean } = {}) {
+// The page owns the team highlight (it is the directory's team filter too).
+function ControlledPlot({
+  season,
+  enabled,
+  onTeamChange,
+}: {
+  season: string;
+  enabled: boolean;
+  onTeamChange?: (team: string) => void;
+}) {
+  const [team, setTeam] = useState("");
+  return (
+    <PlayerValuePlot
+      season={season}
+      enabled={enabled}
+      team={team}
+      onTeamChange={(next) => {
+        onTeamChange?.(next);
+        setTeam(next);
+      }}
+    />
+  );
+}
+
+function renderPlot(
+  props: { season?: string; enabled?: boolean; onTeamChange?: (team: string) => void } = {}
+) {
   return render(
     <Providers>
-      <PlayerValuePlot season={props.season ?? "2025-26"} enabled={props.enabled ?? true} />
+      <ControlledPlot
+        season={props.season ?? "2025-26"}
+        enabled={props.enabled ?? true}
+        onTeamChange={props.onTeamChange}
+      />
     </Providers>
   );
+}
+
+async function openChart() {
+  fireEvent.click(await screen.findByRole("button", { name: /Show chart/ }));
 }
 
 function plotted(overrides: Partial<PlottedPlayer> = {}): PlottedPlayer {
@@ -73,10 +108,28 @@ describe("player value plot", () => {
     listPlayerValue.mockResolvedValue(page(ROWS));
   });
 
-  it("explains the plot and counts each value group", async () => {
+  it("starts folded to a summary line and opens on demand", async () => {
     renderPlot();
 
     expect(await screen.findByRole("heading", { name: "Production vs Salary" })).toBeVisible();
+    expect(screen.getByText("2 MVP candidates · 1 undervalued · 1 overpaid")).toBeInTheDocument();
+    const show = screen.getByRole("button", { name: /Show chart/ });
+    expect(show).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(show);
+    const hide = screen.getByRole("button", { name: /Hide chart/ });
+    expect(hide).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByLabelText("Highlight a team")).toBeInTheDocument();
+
+    fireEvent.click(hide);
+    expect(screen.getByRole("button", { name: /Show chart/ })).toBeInTheDocument();
+  });
+
+  it("explains the plot and counts each value group", async () => {
+    renderPlot();
+    await openChart();
+
+    expect(screen.getByRole("heading", { name: "Production vs Salary" })).toBeVisible();
     expect(listPlayerValue).toHaveBeenCalledWith("2025-26");
     const legend = (label: string) => screen.getByText(label).closest("span") as HTMLElement;
     expect(within(legend("MVP candidate")).getByText("2")).toBeInTheDocument();
@@ -92,10 +145,10 @@ describe("player value plot", () => {
     // How MVP score works sits behind a disclosure, closed by default.
     const toggle = screen.getByRole("button", { name: /How it's scored/ });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("MVP score, in four steps")).not.toBeInTheDocument();
+    expect(screen.queryByText("How MVP score works")).not.toBeInTheDocument();
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("MVP score, in four steps")).toBeInTheDocument();
+    expect(screen.getByText("How MVP score works")).toBeInTheDocument();
     expect(screen.getByText("Availability")).toBeInTheDocument();
     expect(
       screen.getByText("Top 10 in the league by MVP score, whatever they are paid.")
@@ -105,7 +158,7 @@ describe("player value plot", () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/The league median is/)).toBeInTheDocument();
     fireEvent.click(toggle);
-    expect(screen.queryByText("MVP score, in four steps")).not.toBeInTheDocument();
+    expect(screen.queryByText("How MVP score works")).not.toBeInTheDocument();
     // No caption under the plot: the legend and the labelled median lines say it.
     expect(screen.queryByText(/Undervalued and Overpaid mean/)).not.toBeInTheDocument();
     expect(screen.queryByText(/dashed lines mark/)).not.toBeInTheDocument();
@@ -114,13 +167,17 @@ describe("player value plot", () => {
   });
 
   it("highlights one team or player at a time, replacing the last pick", async () => {
-    renderPlot();
+    const onTeamChange = vi.fn();
+    renderPlot({ onTeamChange });
+    await openChart();
     const teamSelect = await screen.findByLabelText("Highlight a team");
     expect(screen.queryByRole("list", { name: "Highlighted" })).not.toBeInTheDocument();
     expect(teamSelect).toHaveDisplayValue("Highlight team…");
     expect(teamSelect).not.toHaveClass("field-query");
 
     fireEvent.change(teamSelect, { target: { value: "LAL" } });
+    // The pick is the page's team filter, so the directory follows it.
+    expect(onTeamChange).toHaveBeenLastCalledWith("LAL");
     const chips = () => screen.getByRole("list", { name: "Highlighted" });
     expect(within(chips()).getByText("LAL")).toBeInTheDocument();
     // The control itself keeps showing the team that is picked.
@@ -176,8 +233,9 @@ describe("player value plot", () => {
 
   it("asks for the latest scored season when none is selected", async () => {
     renderPlot({ season: "" });
+    await openChart();
 
-    expect(await screen.findByRole("heading", { name: "Production vs Salary" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Production vs Salary" })).toBeVisible();
     expect(listPlayerValue).toHaveBeenCalledWith(undefined);
     expect(screen.getByText(/Each dot is a player/)).toBeInTheDocument();
   });

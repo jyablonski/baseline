@@ -694,6 +694,75 @@ def test_player_directory_and_season_stats(integration_client) -> None:
 
 
 @pytest.mark.integration
+def test_player_directory_played_trend_and_sorts(integration_client, postgres_engine) -> None:
+    # A rostered player with only a DNP: logs, but no game played.
+    dnp_only = "00000000-0000-4000-8000-0000000001ff"
+    with postgres_engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                INSERT INTO gold.dim_players (
+                    player_id, first_name, last_name, full_name, full_name_ascii, is_active,
+                    position, team_id, career_games_played
+                ) VALUES (:player_id, 'Bench', 'Warmer', 'Bench Warmer', 'Bench Warmer', TRUE,
+                    'G', :team_id, 1)
+                """
+            ),
+            {"player_id": dnp_only, "team_id": TEAM_GSW},
+        )
+    try:
+        everyone = integration_client.get("/api/v1/players")
+        assert everyone.json()["meta"]["total"] == 3
+
+        played = integration_client.get("/api/v1/players", params={"played": True})
+        assert played.json()["meta"]["total"] == 2
+        assert dnp_only not in {row["player_id"] for row in played.json()["data"]}
+
+        unplayed = integration_client.get("/api/v1/players", params={"played": False})
+        assert [row["player_id"] for row in unplayed.json()["data"]] == [dnp_only]
+    finally:
+        with postgres_engine.begin() as conn:
+            conn.execute(
+                text("DELETE FROM gold.dim_players WHERE player_id = :player_id"),
+                {"player_id": dnp_only},
+            )
+
+    # Curry is trending up; Kawhi's trend row is unqualified, so he is left out
+    # of the Trending sort and its count, and carries no trend fields.
+    trending = integration_client.get("/api/v1/players", params={"sort": "trend"})
+    assert trending.status_code == 200
+    body = trending.json()
+    assert body["meta"]["total"] == 1
+    curry = body["data"][0]
+    assert curry["full_name"] == "Stephen Curry"
+    assert curry["trend_direction"] == "up"
+    assert curry["trend_rank"] == 1
+    assert curry["mvp_game_score_last_10"] == 28.1
+    assert curry["mvp_game_score_baseline"] == 22.6
+    assert curry["career_mpg"] == 33.0
+    assert curry["career_ts_pct"] == pytest.approx(0.655)
+    assert curry["injury_status"] == "Out"
+    assert curry["injury_detail"] == "Ankle"
+
+    by_name = integration_client.get("/api/v1/players", params={"sort": "name"}).json()["data"]
+    kawhi = next(row for row in by_name if row["player_id"] == PLAYER_KAWHI)
+    assert kawhi["trend_direction"] is None
+    assert kawhi["injury_status"] == "Day To Day"
+
+    ppg = integration_client.get("/api/v1/players", params={"sort": "ppg"}).json()["data"]
+    assert [row["full_name"] for row in ppg] == ["Stephen Curry", "Kawhi Leonard"]
+    rpg = integration_client.get("/api/v1/players", params={"sort": "rpg"}).json()["data"]
+    assert [row["full_name"] for row in rpg] == ["Kawhi Leonard", "Stephen Curry"]
+    # Both have under the TS% games minimum, so neither is ranked by it.
+    ts = integration_client.get("/api/v1/players", params={"sort": "ts_pct"}).json()["data"]
+    assert [row["full_name"] for row in ts] == ["Kawhi Leonard", "Stephen Curry"]
+
+    forwards = integration_client.get("/api/v1/players", params={"position": "F"}).json()
+    assert [row["full_name"] for row in forwards["data"]] == ["Kawhi Leonard"]
+    assert forwards["meta"]["total"] == 1
+
+
+@pytest.mark.integration
 def test_player_mvp_ladder(integration_client) -> None:
     ladder = integration_client.get("/api/v1/players", params={"sort": "mvp"})
     assert ladder.status_code == 200

@@ -9,6 +9,7 @@ code:
   - services/frontend/src/components/players/player-trend.tsx
   - services/frontend/src/components/teams/team-trends.tsx
   - services/frontend/src/components/charts/sparkline.tsx
+  - services/frontend/src/app/players/page.tsx
 related:
   - docs/decisions/0007-trends-against-earlier-games.md
   - docs/decisions/0008-trend-baseline-and-noise.md
@@ -21,7 +22,8 @@ related:
 
 - **Player page, "Form"**, under the season band: a Trending up / Trending down / Steady tag; a sentence ("Last 10 games: 31.2 points a game, against 26.0 in the 20 games before."); the window's dates; four tiles (MVP game score, then the three box stats that moved most past their usual swings, filled out with points, rebounds and assists), each with the last-10 value, "▲ +5.5" or "steady", "prior 20: 22.6" and a sparkline of each game over a dashed line at the earlier average; and "All stats · 5 of 12 changed", a folded table of every stat (last 10, earlier, change, season).
 - **Team page, Overview, "Who's trending"**: up to three rising and three falling players on the current roster, each row naming one stat ("Points 31.2 · was 26.0") with its sparkline and change. The rows are grouped by each player's overall label (the same as their page); the stat is the one that moved most past its swings, or MVP game score when no box stat did. Steady players are in neither list.
-- **Before a player qualifies, nothing.** No heading, empty state or "check back later". The same when the API errors. In 2026-27 the first players qualify around 15 games in.
+- **Players directory (`/players`)**: a ▲ / ▼ before the MVP score of each player trending up or down, its tooltip giving MVP game score over the last 10 against the earlier games, and a **Trending** sort: risers by `trend_rank`, then fallers biggest drop first, steady players left out ([players.md](players.md)).
+- **Before a player qualifies, nothing.** No heading, empty state or "check back later", and no Trending sort on the directory until anyone is up or down. The same when the API errors. In 2026-27 the first players qualify around 15 games in.
 
 ## How it works
 
@@ -34,6 +36,7 @@ The API folds the wide columns into a `stats` list (`trend_from_row` in `queries
 ## Surfaces
 
 - `GET /api/v1/players/{player_id}/trend`: `data` is null until the player qualifies; 404 only for an unknown player.
+- `GET /api/v1/players?sort=trend`: up and down players only, risers first; every directory row carries `trend_direction`, `trend_rank`, `mvp_game_score_last_10` and `mvp_game_score_baseline` (null until qualified).
 - `GET /api/v1/teams/{team_id}/trends`: qualified players whose `dim_players.team_id` is the team, biggest riser first; empty until any qualify.
 - Each stat: `{stat, last_10, baseline, season, change, z, changed, games}`.
 - Cube `player_trends` over the same mart, for Ask ("Who's hot?", "Is Curry trending up?") and MCP's `query_cube`. Ask reads qualified rows only, like the routes: an unqualified player gets "doesn't have enough games for a trend yet". There is no named MCP tool for it.
@@ -60,4 +63,4 @@ The API folds the wide columns into a `stats` list (`trend_from_row` in `queries
 
 ## Out of scope
 
-A Last 5 window (five games almost always read steady under the noise test, and it would double the mart), reaching into last season, league-wide risers and fallers, a per-player trends table on the team Stats tab, sparklines on the team rating tiles (per-game team ratings aren't stored), playoff trends, and Cube / MCP access.
+A Last 5 window (five games almost always read steady under the noise test, and it would double the mart), reaching into last season, a standalone league-wide risers and fallers module (the directory's tag and sort cover it: on 2026-12-05, 16 players read up and 3 down, too lopsided for two side-by-side lists), a per-player trends table on the team Stats tab, sparklines on the team rating tiles (per-game team ratings aren't stored), playoff trends, and Cube / MCP access.

@@ -21,7 +21,17 @@ career_stats as (
         max(player_game_logs.season) as last_season,
         round(avg(player_game_logs.points)::numeric, 1) as career_ppg,
         round(avg(player_game_logs.rebounds)::numeric, 1) as career_rpg,
-        round(avg(player_game_logs.assists)::numeric, 1) as career_apg
+        round(avg(player_game_logs.assists)::numeric, 1) as career_apg,
+        -- Over games with minutes only: a DNP is not a game. Null when every log is a DNP.
+        round(avg(player_game_logs.minutes) filter (where player_game_logs.minutes > 0)::numeric, 1) as career_mpg,
+        -- PTS / (2 * (FGA + 0.44 * FTA)) over the totals, as fct_player_trends; null without a shot attempt.
+        round(
+            sum(player_game_logs.points)::numeric / nullif(
+                2 * (sum(player_game_logs.field_goals_attempted) + 0.44 * sum(player_game_logs.free_throws_attempted)),
+                0
+            ),
+            3
+        ) as career_ts_pct
     from player_game_logs
     group by player_game_logs.player_id
 ),
@@ -67,6 +77,8 @@ select
     career_stats.career_ppg,
     career_stats.career_rpg,
     career_stats.career_apg,
+    career_stats.career_mpg,
+    career_stats.career_ts_pct,
     current_player_contracts.current_contract_season,
     current_player_contracts.current_contract_team_id,
     current_player_contracts.current_season_salary,

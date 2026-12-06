@@ -31,9 +31,30 @@ COMPARE_ORDER_EXPR = {
     "mvp_score": "regular_season_mvp.mvp_score",
 }
 
+# TS% sorts only players with this many games; a two-game 80% would top it otherwise.
+TS_PCT_SORT_MIN_GAMES = 5
+
 PLAYER_SORT_ORDERS = {
     "name": ["dim_players.full_name"],
     "mvp": ["regular_season_mvp.mvp_rank NULLS LAST", "dim_players.full_name"],
+    # Risers by league rank, then fallers biggest drop first. The route also
+    # limits this sort to up / down players (:trending).
+    "trend": [
+        "(player_trends.trend_direction = 'up') DESC",
+        "CASE WHEN player_trends.trend_direction = 'up' THEN player_trends.trend_rank END",
+        "player_trends.mvp_game_score_change",
+        "dim_players.full_name",
+    ],
+    "games": ["dim_players.career_games_played DESC", "dim_players.full_name"],
+    "mpg": ["dim_players.career_mpg DESC NULLS LAST", "dim_players.full_name"],
+    "ppg": ["dim_players.career_ppg DESC NULLS LAST", "dim_players.full_name"],
+    "rpg": ["dim_players.career_rpg DESC NULLS LAST", "dim_players.full_name"],
+    "apg": ["dim_players.career_apg DESC NULLS LAST", "dim_players.full_name"],
+    "ts_pct": [
+        f"CASE WHEN dim_players.career_games_played >= {TS_PCT_SORT_MIN_GAMES}"
+        " THEN dim_players.career_ts_pct END DESC NULLS LAST",
+        "dim_players.full_name",
+    ],
 }
 
 # One season of the Regular Season MVP ladder: :season, else the latest season
@@ -74,16 +95,25 @@ GAME_LOG_SORT_COLUMNS = {
 
 PLAYER_EXISTS = text("SELECT 1 FROM gold.dim_players WHERE player_id = :player_id")
 
-LIST_PLAYERS_COUNT = text(
-    """
-    SELECT count(*) AS total
-    FROM gold.dim_players
-    LEFT JOIN gold.dim_teams t ON t.team_id = dim_players.team_id
+# Shared by the directory list and its count so pagination totals match.
+LIST_PLAYERS_JOINS = """
+    LEFT JOIN gold.dim_teams ON dim_players.team_id = dim_teams.team_id
+    LEFT JOIN gold.fct_player_trends AS player_trends
+        ON dim_players.player_id = player_trends.player_id
+        AND player_trends.is_qualified"""
+
+# :played keys on minutes, not logs: a DNP-only player has logs but no game.
+LIST_PLAYERS_WHERE = """
     WHERE
         (:search IS NULL OR regexp_replace(dim_players.full_name_ascii, '[^A-Za-z0-9 ]', '', 'g') ILIKE :search)
-      AND (:active IS NULL OR dim_players.is_active = :active)
-      AND (:team_id IS NULL OR dim_players.team_id = :team_id)
-    """
+        AND (:active IS NULL OR dim_players.is_active = :active)
+        AND (:team_id IS NULL OR dim_players.team_id = :team_id)
+        AND (:position IS NULL OR dim_players.position = :position)
+        AND (:played IS NULL OR (dim_players.career_mpg IS NOT NULL) = :played)
+        AND (NOT :trending OR player_trends.trend_direction IN ('up', 'down'))"""
+
+LIST_PLAYERS_COUNT = text(
+    f"SELECT count(*) AS total FROM gold.dim_players {LIST_PLAYERS_JOINS} {LIST_PLAYERS_WHERE}"
 )
 
 
@@ -102,20 +132,33 @@ def list_players_stmt(sort: str):
         dim_teams.abbreviation AS team_abbreviation,
         dim_players.is_active,
         coalesce(dim_players.career_games_played, 0) AS career_games_played,
+        dim_players.career_mpg,
         dim_players.career_ppg,
         dim_players.career_rpg,
         dim_players.career_apg,
+        dim_players.career_ts_pct,
         mvp_season.season AS mvp_season,
         regular_season_mvp.mvp_score,
-        regular_season_mvp.mvp_rank
+        regular_season_mvp.mvp_rank,
+        player_trends.trend_direction,
+        player_trends.trend_rank,
+        player_trends.mvp_game_score_last_10,
+        player_trends.mvp_game_score_baseline,
+        current_injuries.injury_status,
+        current_injuries.injury_detail
     FROM gold.dim_players
     CROSS JOIN mvp_season
-    LEFT JOIN gold.dim_teams ON dim_players.team_id = dim_teams.team_id
+    {LIST_PLAYERS_JOINS}
     LEFT JOIN regular_season_mvp ON dim_players.player_id = regular_season_mvp.player_id
-    WHERE
-        (:search IS NULL OR regexp_replace(dim_players.full_name_ascii, '[^A-Za-z0-9 ]', '', 'g') ILIKE :search)
-        AND (:active IS NULL OR dim_players.is_active = :active)
-        AND (:team_id IS NULL OR dim_players.team_id = :team_id)
+    -- Newest note when two teams list the player, as PLAYER_BY_ID.
+    LEFT JOIN LATERAL (
+        SELECT fct_player_injuries.injury_status, fct_player_injuries.injury_detail
+        FROM gold.fct_player_injuries
+        WHERE fct_player_injuries.player_id = dim_players.player_id
+        ORDER BY fct_player_injuries.update_date DESC NULLS LAST
+        LIMIT 1
+    ) AS current_injuries ON TRUE
+    {LIST_PLAYERS_WHERE}
     ORDER BY
         {order_by}
     LIMIT :limit OFFSET :offset

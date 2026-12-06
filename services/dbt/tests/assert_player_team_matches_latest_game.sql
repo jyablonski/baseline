@@ -6,6 +6,12 @@
 -- re-signed elsewhere can keep the team that waived him.
 -- A trade or signing names the player and his new team, which exempts him
 -- until his first game for them. A team on the sending side does not.
+--
+-- A few rows only warn: Basketball-Reference sometimes publishes a trade with
+-- every link missing ("The  traded  to the  for ."), so nothing exempts its
+-- players until they play for the new team. More than a handful is a bug that
+-- moves players wholesale, and fails the build (docs/decisions/0012).
+{{ config(severity='error', warn_if='>0', error_if='>10') }}
 with players as (
     select * from {{ ref('dim_players') }}
     where is_active

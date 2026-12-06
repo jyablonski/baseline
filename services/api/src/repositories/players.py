@@ -58,6 +58,8 @@ class PlayersRepository:
         team_id: UUID | None = None,
         season: str | None = None,
         sort: str = "name",
+        position: str | None = None,
+        played: bool | None = None,
         limit: int,
         offset: int,
     ) -> tuple[int, list[dict]]:
@@ -67,6 +69,10 @@ class PlayersRepository:
             "active": active,
             "team_id": team_id,
             "season": season,
+            "position": position,
+            "played": played,
+            # The Trending sort lists up / down players only, in the count too.
+            "trending": sort == "trend",
             "limit": limit,
             "offset": offset,
         }

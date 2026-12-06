@@ -38,6 +38,22 @@ models:
         description: Earliest season with a loaded game log (warehouse coverage, not NBA debut).
       - name: last_season
         description: Latest season with a loaded game log.
+      - name: career_mpg
+        description: Minutes per game over loaded games with minutes (DNPs left out); null when the player has none.
+        data_tests:
+          - dbt_expectations.expect_column_values_to_be_between:
+              arguments:
+                min_value: 0
+                max_value: 60
+                row_condition: "career_mpg is not null"
+      - name: career_ts_pct
+        description: "True shooting over loaded totals, PTS / (2 * (FGA + 0.44 * FTA)), as a fraction; null without a shot attempt."
+        data_tests:
+          - dbt_expectations.expect_column_values_to_be_between:
+              arguments:
+                min_value: 0
+                max_value: 1.5
+                row_condition: "career_ts_pct is not null"
       - name: current_season_salary
         description: Remaining salary for the earliest season in the contracts snapshot.
         data_tests:

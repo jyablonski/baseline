@@ -7,6 +7,7 @@ import {
   expectCleanHydration,
   expectPreviewImage,
   expectNo2010Range,
+  lastApiCall,
   mockApi,
   waitForApiCall,
 } from "./helpers";
@@ -32,6 +33,24 @@ test("players directory to profile shows remaining-contract snapshot and B2B", a
   await expect(trend.getByTestId("trend-tile").nth(1)).toContainText("+5.7");
   await trend.getByText("All stats").click();
   await expect(trend.getByRole("row", { name: /^REB/ })).toContainText("steady");
+});
+
+test("players directory tags who is trending and sorts by it", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("/players");
+  const curry = page.getByRole("row").filter({ hasText: "Stephen Curry" });
+  await expect(curry.getByRole("img", { name: /^Trending up\. Last 10: 28\.1/ })).toBeVisible();
+  await expect(curry).toContainText("64.1%");
+  await expect(curry.getByTestId("injury-pill")).toContainText("Out");
+
+  await page
+    .getByRole("group", { name: "Sort players" })
+    .getByRole("button", { name: "Trending" })
+    .click();
+  // The page itself, not the one-row probe that decides whether Trending shows.
+  await expect
+    .poll(async () => (await lastApiCall(page, "limit=10")) ?? "")
+    .toMatch(/sort=trend.*played=true/);
 });
 
 test("players directory can compare two selected names", async ({ page }) => {
@@ -124,6 +143,9 @@ test("players page plots production vs salary and highlights a picked team", asy
   await mockApi(page);
   await page.goto("/players");
   await expect(page.getByRole("heading", { name: "Production vs Salary" })).toBeVisible();
+  // Folded to a summary line until asked for, so the directory leads the page.
+  await expect(page.getByText("2 MVP candidates · 1 undervalued · 1 overpaid")).toBeVisible();
+  await page.getByRole("button", { name: /Show chart/ }).click();
   // Candidates are named on the plot without being asked for.
   await expect(page.locator("svg text", { hasText: "Jokic" })).toBeVisible();
   await expect(page.locator("svg text", { hasText: "Wing" })).toHaveCount(0);
@@ -133,7 +155,7 @@ test("players page plots production vs salary and highlights a picked team", asy
 
   // "How it's scored" opens the steps and the colour rules inline.
   await page.getByRole("button", { name: /How it's scored/ }).click();
-  await expect(page.getByText("MVP score, in four steps")).toBeVisible();
+  await expect(page.getByText("How MVP score works")).toBeVisible();
 
   // The dashed lines say what they are, and nobody is ringed until picked.
   await expect(page.locator("svg text", { hasText: /^Median salary \$/ })).toBeVisible();
@@ -156,6 +178,7 @@ test("players page plots production vs salary and highlights a picked team", asy
 test("typing in the player highlight box does not redraw the plot", async ({ page }) => {
   await mockApi(page);
   await page.goto("/players");
+  await page.getByRole("button", { name: /Show chart/ }).click();
   await expect(page.locator("svg text", { hasText: "Jokic" })).toBeVisible();
 
   // Count every change inside the chart while a partial name is typed. Redrawing

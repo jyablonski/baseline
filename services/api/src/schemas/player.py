@@ -23,6 +23,22 @@ class PlayerSummary(BaseModel):
     mvp_rank: int | None = None
 
 
+class PlayerDirectoryEntry(PlayerSummary):
+    """A `GET /players` row: the summary plus what the directory table shows."""
+
+    career_mpg: float | None = None
+    # A fraction (0.612), over the loaded totals.
+    career_ts_pct: float | None = None
+    # Qualified trend only (docs/features/player-trends.md); null otherwise.
+    trend_direction: Literal["up", "down", "steady"] | None = None
+    trend_rank: int | None = None
+    mvp_game_score_last_10: float | None = None
+    mvp_game_score_baseline: float | None = None
+    # Newest injury report note; null when not listed.
+    injury_status: str | None = None
+    injury_detail: str | None = None
+
+
 class PlayerValue(BaseModel):
     """One point on the MVP score vs salary plot."""
 

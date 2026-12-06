@@ -1,5 +1,10 @@
 import { formatSignedMargin, formatStat } from "@/lib/format";
-import type { PlayerTrend, PlayerTrendStat, PlayerTrendStatKey } from "@/lib/types";
+import type {
+  PlayerDirectoryEntry,
+  PlayerTrend,
+  PlayerTrendStat,
+  PlayerTrendStatKey,
+} from "@/lib/types";
 
 type StatMeta = {
   /** Short, for tables and the team list ("PTS"). */
@@ -129,4 +134,23 @@ export function risersAndFallers(trends: PlayerTrend[], limit = 3) {
     .sort((a, b) => change(a) - change(b))
     .slice(0, limit);
   return { risers, fallers };
+}
+
+/**
+ * The directory's tag beside MVP score: up or down only, since a steady or
+ * unqualified player gets no mark (as on the player page and team list).
+ */
+export function directoryTrendTag(
+  entry: Pick<
+    PlayerDirectoryEntry,
+    "trend_direction" | "mvp_game_score_last_10" | "mvp_game_score_baseline"
+  >
+): { direction: "up" | "down"; label: string; title: string } | null {
+  const direction = entry.trend_direction;
+  if (direction !== "up" && direction !== "down") return null;
+  return {
+    direction,
+    label: TREND_DIRECTION_LABEL[direction],
+    title: `Last 10: ${formatStat(entry.mvp_game_score_last_10)} MVP game score · was ${formatStat(entry.mvp_game_score_baseline)}`,
+  };
 }

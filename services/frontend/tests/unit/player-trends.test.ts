@@ -4,6 +4,7 @@ import {
   biggestMover,
   changeTone,
   changedCount,
+  directoryTrendTag,
   formatTrendChange,
   formatTrendValue,
   headlineStats,
@@ -122,5 +123,29 @@ describe("risersAndFallers", () => {
     );
     expect(risers.map((trend) => trend.player_id)).toEqual(["b", "g", "f"]);
     expect(fallers.map((trend) => trend.player_id)).toEqual(["e", "d"]);
+  });
+});
+
+describe("directoryTrendTag", () => {
+  it("tags up and down with last 10 against earlier games, and nothing else", () => {
+    expect(
+      directoryTrendTag({
+        trend_direction: "down",
+        mvp_game_score_last_10: 11.4,
+        mvp_game_score_baseline: 17.8,
+      })
+    ).toEqual({
+      direction: "down",
+      label: "Trending down",
+      title: "Last 10: 11.4 MVP game score · was 17.8",
+    });
+    expect(
+      directoryTrendTag({
+        trend_direction: "steady",
+        mvp_game_score_last_10: 20,
+        mvp_game_score_baseline: 20,
+      })
+    ).toBeNull();
+    expect(directoryTrendTag({ trend_direction: null })).toBeNull();
   });
 });

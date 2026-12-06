@@ -38,6 +38,7 @@ import type {
   PaginatedResponse,
   PlayerComparison,
   PlayerDetail,
+  PlayerDirectoryEntry,
   PlayerInjury,
   PlayerSeasonStats,
   PlayerSummary,
@@ -249,7 +250,7 @@ async function searchPlayers(
   params: Omit<SearchPlayersParams, "search"> = {},
   init?: RequestInit
 ) {
-  return asPaginated<PlayerSummary>(
+  return asPaginated<PlayerDirectoryEntry>(
     await fetchApi(
       `/api/v1/players${buildQuery({
         search,
@@ -257,6 +258,8 @@ async function searchPlayers(
         team_id: params.team_id,
         season: params.season,
         sort: params.sort,
+        position: params.position,
+        played: params.played,
         limit: params.limit,
         offset: params.offset,
       })}`,

@@ -52,6 +52,8 @@ CREATE TABLE IF NOT EXISTS gold.dim_players (
     career_ppg                    REAL,
     career_rpg                    REAL,
     career_apg                    REAL,
+    career_mpg                    REAL,
+    career_ts_pct                 REAL,
     current_contract_season       VARCHAR(10),
     current_contract_team_id      UUID,
     current_season_salary         BIGINT,

@@ -579,6 +579,68 @@ def test_list_players_team_filter(client, session, mapping_row, query_result) ->
 
 
 @pytest.mark.unit
+def test_list_players_directory_filters_and_trend(
+    client, session, mapping_row, query_result
+) -> None:
+    session.queue = [
+        query_result(scalar=1),
+        query_result(
+            [
+                mapping_row(
+                    {
+                        "player_id": PLAYER_CURRY,
+                        "full_name": "Stephen Curry",
+                        "position": "Point Guard",
+                        "team_abbreviation": "GSW",
+                        "is_active": True,
+                        "career_mpg": 33.0,
+                        "career_ts_pct": 0.655,
+                        "trend_direction": "up",
+                        "trend_rank": 1,
+                        "mvp_game_score_last_10": 28.1,
+                        "mvp_game_score_baseline": 22.6,
+                        "injury_status": "Out",
+                        "injury_detail": "Ankle",
+                    }
+                )
+            ]
+        ),
+    ]
+    response = client.get(
+        "/api/v1/players",
+        params={"sort": "trend", "played": True, "position": "Point Guard"},
+    )
+    assert response.status_code == 200
+    row = response.json()["data"][0]
+    assert row["trend_direction"] == "up"
+    assert row["mvp_game_score_last_10"] == 28.1
+    assert row["career_ts_pct"] == 0.655
+    assert row["injury_status"] == "Out"
+    # The count and the page both apply the trending filter, so totals match.
+    for _, params in session.calls:
+        assert params["trending"] is True
+        assert params["played"] is True
+        assert params["position"] == "Point Guard"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("sort", ["games", "mpg", "ppg", "rpg", "apg", "ts_pct"])
+def test_list_players_stat_sorts(client, session, query_result, sort) -> None:
+    session.queue = [query_result(scalar=0), query_result([])]
+    response = client.get("/api/v1/players", params={"sort": sort})
+    assert response.status_code == 200
+    assert [params["trending"] for _, params in session.calls] == [False, False]
+
+
+@pytest.mark.unit
+def test_list_players_ts_sort_needs_min_games() -> None:
+    from queries.players import TS_PCT_SORT_MIN_GAMES, list_players_stmt
+
+    sql = str(list_players_stmt("ts_pct"))
+    assert f"career_games_played >= {TS_PCT_SORT_MIN_GAMES}" in sql
+
+
+@pytest.mark.unit
 def test_game_log_rejects_bad_sort(client, session, query_result) -> None:
     session.queue = [query_result(rows=[1])]
     response = client.get(f"/api/v1/players/{PLAYER_KAWHI}/game-log", params={"sort": "fg_pct"})
@@ -691,7 +753,7 @@ def test_list_players_mvp_sort_binds_season(client, session, mapping_row, query_
 
 @pytest.mark.unit
 def test_list_players_rejects_bad_sort(client, session) -> None:
-    response = client.get("/api/v1/players", params={"sort": "ppg"})
+    response = client.get("/api/v1/players", params={"sort": "steals"})
     assert response.status_code == 400
     assert session.calls == []
 
@@ -707,7 +769,7 @@ def test_player_sql_reads_one_mvp_ladder_per_season_type() -> None:
     assert "season_type = 'Playoffs'" in str(compare_players_stmt("mvp_score"))
 
     with pytest.raises(ValueError, match="Unsupported player sort"):
-        list_players_stmt("ppg")
+        list_players_stmt("steals")
 
 
 @pytest.mark.unit

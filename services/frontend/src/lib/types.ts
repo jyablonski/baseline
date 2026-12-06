@@ -35,6 +35,20 @@ export type PlayerSummary = {
   mvp_rank?: number | null;
 };
 
+/** A `GET /players` row: the summary plus what the directory table shows. */
+export type PlayerDirectoryEntry = PlayerSummary & {
+  career_mpg?: number | null;
+  /** A fraction (0.612). */
+  career_ts_pct?: number | null;
+  /** Qualified trends only; null until the player qualifies. */
+  trend_direction?: "up" | "down" | "steady" | null;
+  trend_rank?: number | null;
+  mvp_game_score_last_10?: number | null;
+  mvp_game_score_baseline?: number | null;
+  injury_status?: InjuryStatus | null;
+  injury_detail?: string | null;
+};
+
 /** One player on the MVP score vs salary plot. */
 export type PlayerValue = {
   player_id: string;
@@ -51,7 +65,8 @@ export type PlayerValue = {
   salary_season?: string | null;
 };
 
-export type PlayerSort = "mvp" | "name";
+export type PlayerSort =
+  "mvp" | "name" | "trend" | "games" | "mpg" | "ppg" | "rpg" | "apg" | "ts_pct";
 
 export type PlayerDetail = PlayerSummary & {
   first_name: string;
@@ -417,6 +432,10 @@ export type SearchPlayersParams = {
   team_id?: string;
   season?: string;
   sort?: PlayerSort;
+  /** Full position label, e.g. "Point Guard". */
+  position?: string;
+  /** Only players with (true) or without (false) a game played. */
+  played?: boolean;
   limit?: number;
   offset?: number;
 };

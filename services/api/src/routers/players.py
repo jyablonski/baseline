@@ -20,8 +20,8 @@ from schemas import (
     PaginationMeta,
     PlayerComparison,
     PlayerDetail,
+    PlayerDirectoryEntry,
     PlayerSeasonStats,
-    PlayerSummary,
     PlayerTrend,
     PlayerValue,
 )
@@ -125,7 +125,7 @@ def list_player_value(
     )
 
 
-@router.get("", response_model=PaginatedResponse[PlayerSummary])
+@router.get("", response_model=PaginatedResponse[PlayerDirectoryEntry])
 def list_players(
     search: Annotated[str | None, Query()] = None,
     active: Annotated[bool | None, Query()] = None,
@@ -134,10 +134,16 @@ def list_players(
         str | None, Query(description="MVP season; defaults to the latest scored")
     ] = None,
     sort: Annotated[str, Query()] = "name",
+    position: Annotated[
+        str | None, Query(description='Full position label, e.g. "Point Guard"')
+    ] = None,
+    played: Annotated[
+        bool | None, Query(description="Only players with (true) or without (false) a game played")
+    ] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
     offset: Annotated[int, Query(ge=0)] = 0,
     repo: PlayersRepository = Depends(get_players_repository),
-) -> PaginatedResponse[PlayerSummary]:
+) -> PaginatedResponse[PlayerDirectoryEntry]:
     if sort not in PLAYER_SORT_ORDERS:
         allowed = ", ".join(sorted(PLAYER_SORT_ORDERS))
         raise HTTPException(
@@ -150,10 +156,12 @@ def list_players(
         team_id=team_id,
         season=season,
         sort=sort,
+        position=position,
+        played=played,
         limit=limit,
         offset=offset,
     )
-    data = [PlayerSummary.model_validate(row) for row in rows]
+    data = [PlayerDirectoryEntry.model_validate(row) for row in rows]
     return PaginatedResponse(
         data=data,
         meta=PaginationMeta(total=total, limit=limit, offset=offset),

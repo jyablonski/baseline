@@ -56,7 +56,7 @@ function ScoringPanel({ id, medianScore }: { id: string; medianScore: number }) 
       className="mt-3 grid gap-x-10 gap-y-6 border-y border-rule-strong py-5 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]"
     >
       <div>
-        <p className="type-caption mb-3">MVP score, in four steps</p>
+        <p className="type-caption mb-3">How MVP score works</p>
         <ol className="grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-4">
           {SCORING_STEPS.map((step, index) => (
             <li key={step.title} className="border-t border-rule-strong pt-2">
@@ -99,11 +99,39 @@ function toggled(set: ReadonlySet<string>, value: string) {
   return next;
 }
 
-export function PlayerValuePlot({ season, enabled }: { season: string; enabled: boolean }) {
-  const [teams, setTeams] = useState<ReadonlySet<string>>(new Set());
+// The collapsed summary line: "10 MVP candidates · 36 undervalued · 38 overpaid".
+function categorySummary(points: PlayerValuePoint[]) {
+  const count = (key: ValueCategory) => points.filter((point) => point.category === key).length;
+  const mvp = count("mvp");
+  return [
+    `${mvp} MVP ${mvp === 1 ? "candidate" : "candidates"}`,
+    `${count("undervalued")} undervalued`,
+    `${count("overpaid")} overpaid`,
+  ].join(" · ");
+}
+
+/**
+ * Starts folded to a one-line summary so the directory sits above the fold.
+ * The team highlight is the page's team filter (an abbreviation, "" for none),
+ * so the plot and the table always agree on it.
+ */
+export function PlayerValuePlot({
+  season,
+  enabled,
+  team,
+  onTeamChange,
+}: {
+  season: string;
+  enabled: boolean;
+  team: string;
+  onTeamChange: (abbreviation: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
   const [players, setPlayers] = useState<ReadonlySet<string>>(new Set());
   const [explainOpen, setExplainOpen] = useState(false);
   const explainId = useId();
+  const chartId = useId();
+  const teams = useMemo<ReadonlySet<string>>(() => new Set(team ? [team] : []), [team]);
 
   const valueQuery = useQuery({
     queryKey: ["player-value", season],
@@ -133,14 +161,48 @@ export function PlayerValuePlot({ season, enabled }: { season: string; enabled: 
   // No scored season with salaries yet: the table below still has the directory.
   if (points.length === 0) return null;
 
+  const toggle = (
+    <button
+      type="button"
+      aria-expanded={open}
+      aria-controls={chartId}
+      onClick={() => setOpen((current) => !current)}
+      className="text-sm text-primary underline decoration-dotted underline-offset-4"
+    >
+      {open ? "Hide chart" : "Show chart"} <span aria-hidden>{open ? "▲" : "▼"}</span>
+    </button>
+  );
+
+  if (!open) {
+    return (
+      <section
+        aria-labelledby="player-value-heading"
+        className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b border-rule pb-4"
+      >
+        <h2 id="player-value-heading" className="type-module">
+          Production vs Salary
+        </h2>
+        <span className="text-sm text-ink-2">{categorySummary(points)}</span>
+        {toggle}
+      </section>
+    );
+  }
+
   return (
     // The rule underneath separates the plot from the directory's own filters.
-    <section aria-labelledby="player-value-heading" className="border-b border-rule pb-6">
+    <section
+      id={chartId}
+      aria-labelledby="player-value-heading"
+      className="border-b border-rule pb-6"
+    >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 id="player-value-heading" className="type-module">
-            Production vs Salary
-          </h2>
+          <div className="flex flex-wrap items-baseline gap-x-4">
+            <h2 id="player-value-heading" className="type-module">
+              Production vs Salary
+            </h2>
+            {toggle}
+          </div>
           <p className="mt-1 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm text-ink-2">
             <span>
               Each dot is a player. Higher is more production, further right is a bigger salary.
@@ -165,7 +227,7 @@ export function PlayerValuePlot({ season, enabled }: { season: string; enabled: 
             value={[...teams][0] ?? ""}
             onChange={(event) => {
               setPlayers(new Set());
-              setTeams(new Set(event.target.value ? [event.target.value] : []));
+              onTeamChange(event.target.value);
             }}
           >
             <option value="">Highlight team…</option>
@@ -178,7 +240,7 @@ export function PlayerValuePlot({ season, enabled }: { season: string; enabled: 
           <PlayerPicker
             points={points}
             onPick={(playerId) => {
-              setTeams(new Set());
+              onTeamChange("");
               setPlayers(new Set([playerId]));
             }}
           />
@@ -191,10 +253,7 @@ export function PlayerValuePlot({ season, enabled }: { season: string; enabled: 
         <ul className="mt-3 flex flex-wrap items-center gap-2" aria-label="Highlighted">
           {[...teams].sort().map((abbreviation) => (
             <li key={abbreviation}>
-              <Chip
-                label={abbreviation}
-                onRemove={() => setTeams((current) => toggled(current, abbreviation))}
-              />
+              <Chip label={abbreviation} onRemove={() => onTeamChange("")} />
             </li>
           ))}
           {pickedPlayers.map((point) => (
@@ -210,7 +269,7 @@ export function PlayerValuePlot({ season, enabled }: { season: string; enabled: 
               type="button"
               className="text-sm text-primary hover:underline"
               onClick={() => {
-                setTeams(new Set());
+                onTeamChange("");
                 setPlayers(new Set());
               }}
             >
