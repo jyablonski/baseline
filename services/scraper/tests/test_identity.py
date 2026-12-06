@@ -132,6 +132,7 @@ def test_ensure_player_moves_team_only_for_the_roster() -> None:
         team_id=waiving_team,
     )
     assert session.rows[(Player, player_id)].team_id == roster_team
+    assert session.rows[(Player, player_id)].team_changed_at is None
 
     ensure_player(
         session,
@@ -142,6 +143,29 @@ def test_ensure_player_moves_team_only_for_the_roster() -> None:
         from_roster=True,
     )
     assert session.rows[(Player, player_id)].team_id == new_signing_team
+    assert session.rows[(Player, player_id)].team_changed_at is not None
+
+
+@pytest.mark.unit
+def test_ensure_player_dates_only_a_roster_move_to_a_new_team() -> None:
+    """assert_player_team_matches_latest_game exempts a dated roster move, so
+    filling an empty team or re-listing the same one must not date it."""
+    session = FakeSession()
+    team_id = uuid4()
+    player_id = ensure_player(
+        session, provider=BREF_PROVIDER, external_id="newgu01", full_name="New Guy"
+    )
+    for _ in range(2):
+        ensure_player(
+            session,
+            provider=BREF_PROVIDER,
+            external_id="newgu01",
+            full_name="New Guy",
+            team_id=team_id,
+            from_roster=True,
+        )
+    assert session.rows[(Player, player_id)].team_id == team_id
+    assert session.rows[(Player, player_id)].team_changed_at is None
 
 
 @pytest.mark.unit

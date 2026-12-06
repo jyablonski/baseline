@@ -49,6 +49,8 @@ models:
                 row_condition: "position is not null"
               config:
                 severity: warn
+      - name: team_changed_at
+        description: When a roster scrape last moved the player from one team to another; null if none has. Exempts a move from assert_player_team_matches_latest_game until he plays for the new team.
       - name: from_year
         description: Earliest year in the Basketball-Reference roster years cell; null when the cell is empty.
         data_tests:

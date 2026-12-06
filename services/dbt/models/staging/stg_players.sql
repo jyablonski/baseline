@@ -35,6 +35,7 @@ select
     weight,
     birth_date,
     team_id,
+    team_changed_at,
     from_year,
     to_year
 from source

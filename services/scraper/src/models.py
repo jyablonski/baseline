@@ -66,6 +66,7 @@ class Player(Base):
     )
     from_year: Mapped[int | None] = mapped_column(Integer)
     to_year: Mapped[int | None] = mapped_column(Integer)
+    team_changed_at: Mapped[datetime | None] = mapped_column(DateTime)
     scraped_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, server_default=func.now()
     )
