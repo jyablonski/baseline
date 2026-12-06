@@ -642,4 +642,22 @@ if [ "$TRENDS" != "Kawhi Leonard 30.0/26.0 mvp=30.5/22.9 7.5 steady #1 g=1+2 gam
   echo "unexpected player trends: $TRENDS" >&2
   exit 1
 fi
+
+echo "==> asserting a roster move is excused only when dated (docs/decisions/0013)"
+# Curry's roster moves to CHI, a team he has not played for. Undated, it is a
+# misfiled team and the test must fail; dated after his last game, a trade he
+# has not played under yet, and it must pass. Restored afterwards.
+TEAM_TEST=(uv run dbt test --profiles-dir . --select assert_player_team_matches_latest_game)
+"${PSQL[@]}" -c "UPDATE source.players SET team_id = 'a96f53b4-0f5c-4cb6-8b88-21ba05224cae', team_changed_at = NULL WHERE player_id = '11111111-1111-4111-8111-111111111111'"
+uv run dbt run --profiles-dir . --select stg_players dim_players
+if "${TEAM_TEST[@]}"; then
+  echo "expected assert_player_team_matches_latest_game to fail on an undated team change" >&2
+  exit 1
+fi
+"${PSQL[@]}" -c "UPDATE source.players SET team_changed_at = NOW() WHERE player_id = '11111111-1111-4111-8111-111111111111'"
+uv run dbt run --profiles-dir . --select stg_players dim_players
+"${TEAM_TEST[@]}"
+"${PSQL[@]}" -c "UPDATE source.players SET team_id = '7bf8726a-a852-452d-b81f-14839127c5fb', team_changed_at = NULL WHERE player_id = '11111111-1111-4111-8111-111111111111'"
+uv run dbt run --profiles-dir . --select stg_players dim_players
+
 echo "==> dbt e2e passed"

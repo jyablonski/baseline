@@ -1,6 +1,6 @@
 # 0012: A player whose roster team disagrees with his latest game fails dbt only in bulk
 
-**Status:** Accepted. **Decided:** 2026-12-05. Refines the last consequence of [0011](0011-injury-roster-mismatch-warns.md).
+**Status:** Superseded by [0013](0013-roster-moves-are-dated.md). **Decided:** 2026-12-05. Refines the last consequence of [0011](0011-injury-roster-mismatch-warns.md).
 
 ## Context
 
