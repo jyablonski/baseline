@@ -33,5 +33,7 @@ sources:
             description: Earliest year in the roster years cell.
           - name: to_year
             description: Latest year in the roster years cell.
+          - name: team_changed_at
+            description: When a roster scrape last moved the player from one team to another; null if none has.
           - name: scraped_at
             description: When the scraper last wrote this row.

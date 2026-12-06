@@ -376,6 +376,19 @@ def test_upgrade_head_creates_source_tables(migrated_engine: Engine) -> None:
                 {"table": table},
             ).scalar_one()
             assert has_flair == 1, table
+        # Dates a roster move; assert_player_team_matches_latest_game exempts on it.
+        has_team_changed_at = conn.execute(
+            text(
+                """
+                SELECT count(*)
+                FROM information_schema.columns
+                WHERE table_schema = 'source'
+                  AND table_name = 'players'
+                  AND column_name = 'team_changed_at'
+                """
+            )
+        ).scalar_one()
+        assert has_team_changed_at == 1
         version = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
         # Computed, not hardcoded: a literal here silently rots every time a
         # revision is added, and CI runs only the unit subset so nothing catches it.
