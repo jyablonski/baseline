@@ -643,7 +643,7 @@ if [ "$TRENDS" != "Kawhi Leonard 30.0/26.0 mvp=30.5/22.9 7.5 steady #1 g=1+2 gam
   exit 1
 fi
 
-echo "==> asserting a roster move is excused only when dated (docs/decisions/0013)"
+echo "==> asserting a roster move is excused only when dated (docs/decisions/0012)"
 # Curry's roster moves to CHI, a team he has not played for. Undated, it is a
 # misfiled team and the test must fail; dated after his last game, a trade he
 # has not played under yet, and it must pass. Restored afterwards.

@@ -8,7 +8,7 @@
 -- The exemption is the roster scrape's own dated move (team_changed_at), not
 -- the transactions log: Basketball-Reference sometimes publishes a trade with
 -- every name missing ("The  traded  to the  for ."), and a player can sit out
--- weeks before his first game for the new team (docs/decisions/0013). A team
+-- weeks before his first game for the new team (docs/decisions/0012). A team
 -- written by anything but a roster move carries no date and still fails.
 with players as (
     select * from {{ ref('dim_players') }}

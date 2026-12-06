@@ -17,3 +17,4 @@ Each record has a status (`Accepted`, or `Superseded by NNNN`), the date it was 
 | [0009](0009-active-means-on-a-roster.md)         | A player is active, and on a team, only as a current roster says                                     |
 | [0010](0010-cookieless-self-hosted-analytics.md) | Visitor analytics are cookieless and self-hosted (Umami)                                             |
 | [0011](0011-injury-roster-mismatch-warns.md)     | An injury-report team that disagrees with the roster warns rather than failing dbt                   |
+| [0012](0012-roster-moves-are-dated.md)           | A roster move is dated, and that date, not the transactions log, excuses a team mismatch in dbt      |

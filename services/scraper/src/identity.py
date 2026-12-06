@@ -344,7 +344,7 @@ def ensure_player(
         if team_id is not None and (from_roster or player.team_id is None):
             # Dated only when a roster moves him off a known team: the dbt test
             # assert_player_team_matches_latest_game exempts such a move until
-            # he plays for the new team (docs/decisions/0013).
+            # he plays for the new team (docs/decisions/0012).
             if from_roster and player.team_id is not None and player.team_id != team_id:
                 player.team_changed_at = datetime.now()
             player.team_id = team_id
