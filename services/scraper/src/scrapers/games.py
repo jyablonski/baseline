@@ -146,19 +146,10 @@ def _season_type_for_row(
     *,
     first_play_in_date: date | None,
     source_url: str,
-    arena: str | None = None,
     cup_final_date: date | None = None,
 ) -> str:
     normalized_remark = (remark or "").casefold().replace("-", " ")
-    normalized_arena = " ".join((arena or "").casefold().replace("-", " ").split())
-    # BRef marks both NBA Cup group games and knockout games as "NBA Cup".
-    # The championship is the latest neutral-site NBA Cup game and is the one
-    # Cup game excluded from the 82-game Regular Season standings.
-    if (
-        "cup" in normalized_remark
-        and normalized_arena == "t mobile arena"
-        and cup_final_date == game_date
-    ):
+    if "cup" in normalized_remark and cup_final_date == game_date:
         return "Cup"
     if "play in" in normalized_remark:
         return "PlayIn"
@@ -167,6 +158,26 @@ def _season_type_for_row(
     if re.search(r"_games-(?:may|june)\.html$", source_url):
         return "Playoffs"
     return "Regular Season"
+
+
+def _cup_final_date(cup_games: list[tuple[date, str, str]]) -> date | None:
+    """Date of the NBA Cup championship, or None while it is not on the schedule.
+
+    BRef marks every Cup game (group, knockout, final) "NBA Cup", and the venue
+    moves between years, so the final is found by shape: the lone Cup game on
+    the latest Cup date, played by two teams who both played on the previous
+    Cup date (the semifinals). Until BRef lists the final, the latest Cup date
+    is the semifinal night with two games, so nothing is classified as Cup.
+    """
+    by_date: dict[date, list[tuple[str, str]]] = {}
+    for game_date, visitor, home in cup_games:
+        by_date.setdefault(game_date, []).append((visitor, home))
+    dates = sorted(by_date)
+    if len(dates) < 2 or len(by_date[dates[-1]]) != 1:
+        return None
+    finalists = set(by_date[dates[-1]][0])
+    semifinalists = {team for matchup in by_date[dates[-2]] for team in matchup}
+    return dates[-1] if finalists <= semifinalists else None
 
 
 def parse_schedule_html(html: str, *, season: str, source_url: str) -> list[dict[str, Any]]:
@@ -195,14 +206,13 @@ def parse_schedule_html(html: str, *, season: str, source_url: str) -> list[dict
                 )
             parsed_rows.append((row, game_date, visitor, home, remark))
 
-    cup_neutral_dates = [
-        game_date
-        for row, game_date, _visitor, _home, remark in parsed_rows
-        if "cup" in (remark or "").casefold()
-        and " ".join((_cell_text(row, "arena_name") or "").casefold().replace("-", " ").split())
-        == "t mobile arena"
-    ]
-    cup_final_date = max(cup_neutral_dates) if cup_neutral_dates else None
+    cup_final_date = _cup_final_date(
+        [
+            (game_date, visitor, home)
+            for _row, game_date, visitor, home, remark in parsed_rows
+            if "cup" in (remark or "").casefold()
+        ]
+    )
 
     rows: list[dict[str, Any]] = []
     seen: set[tuple[date, str, str]] = set()
@@ -224,7 +234,6 @@ def parse_schedule_html(html: str, *, season: str, source_url: str) -> list[dict
                 "season_type": _season_type_for_row(
                     game_date,
                     remark,
-                    arena=arena,
                     first_play_in_date=first_play_in_date,
                     source_url=source_url,
                     cup_final_date=cup_final_date,
