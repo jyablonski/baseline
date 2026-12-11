@@ -106,34 +106,62 @@ def test_parse_schedule_classifies_postseason_rows() -> None:
     assert [row["season_type"] for row in rows] == ["Regular Season", "PlayIn", "Playoffs"]
 
 
+def _cup_row(day: str, visitor: str, home: str, arena: str, remark: str = "NBA Cup") -> str:
+    return f"""
+      <tr>
+        <td data-stat="date_game" csk="{day}">{day}</td>
+        <td data-stat="visitor_team_name"><a href="/teams/{visitor}/2027.html">{visitor}</a></td>
+        <td data-stat="home_team_name"><a href="/teams/{home}/2027.html">{home}</a></td>
+        <td data-stat="arena_name">{arena}</td>
+        <td data-stat="game_remarks">{remark}</td>
+      </tr>"""
+
+
+_CUP_SEMIFINALS = _cup_row("2026-12-08", "BOS", "ATL", "State Farm Arena") + _cup_row(
+    "2026-12-08", "SAS", "MEM", "FedExForum"
+)
+
+
 @pytest.mark.unit
-def test_parse_schedule_classifies_nba_cup_final() -> None:
-    html = """
+def test_parse_schedule_classifies_nba_cup_final_at_any_venue() -> None:
+    html = f"""
     <table id="schedule"><tbody>
-      <tr>
-        <td data-stat="date_game" csk="2025-12-13">Sat, Dec 13, 2025</td>
-        <td data-stat="visitor_team_name"><a href="/teams/OKC/2026.html">OKC</a></td>
-        <td data-stat="visitor_pts">104</td>
-        <td data-stat="home_team_name"><a href="/teams/SAS/2026.html">SAS</a></td>
-        <td data-stat="home_pts">111</td>
-        <td data-stat="arena_name">T-Mobile Arena</td>
-        <td data-stat="game_remarks">NBA Cup</td>
-        <td data-stat="box_score_text"><a href="/boxscores/202512130SAS.html">Box</a></td>
-      </tr>
-      <tr>
-        <td data-stat="date_game" csk="2025-12-16">Tue, Dec 16, 2025</td>
-        <td data-stat="visitor_team_name"><a href="/teams/SAS/2026.html">SAS</a></td>
-        <td data-stat="visitor_pts">113</td>
-        <td data-stat="home_team_name"><a href="/teams/NYK/2026.html">NYK</a></td>
-        <td data-stat="home_pts">124</td>
-        <td data-stat="arena_name">T-Mobile Arena</td>
-        <td data-stat="game_remarks">NBA Cup Final</td>
-        <td data-stat="box_score_text"><a href="/boxscores/202512160NYK.html">Box</a></td>
-      </tr>
+      {_cup_row("2026-11-28", "SAS", "BOS", "TD Garden")}
+      {_CUP_SEMIFINALS}
+      {_cup_row("2026-12-11", "SAS", "BOS", "Hinkle Fieldhouse")}
     </tbody></table>
     """
-    rows = parse_schedule_html(html, season="2025-26", source_url="https://example.test/december")
-    assert [row["season_type"] for row in rows] == ["Regular Season", "Cup"]
+    rows = parse_schedule_html(html, season="2026-27", source_url="https://example.test/december")
+    assert [row["season_type"] for row in rows] == [
+        "Regular Season",
+        "Regular Season",
+        "Regular Season",
+        "Cup",
+    ]
+
+
+@pytest.mark.unit
+def test_parse_schedule_has_no_cup_final_until_it_is_listed() -> None:
+    html = f"""
+    <table id="schedule"><tbody>
+      {_cup_row("2026-11-28", "SAS", "BOS", "TD Garden")}
+      {_CUP_SEMIFINALS}
+    </tbody></table>
+    """
+    rows = parse_schedule_html(html, season="2026-27", source_url="https://example.test/december")
+    assert {row["season_type"] for row in rows} == {"Regular Season"}
+
+
+@pytest.mark.unit
+def test_parse_schedule_lone_cup_game_without_semifinalists_is_regular_season() -> None:
+    html = f"""
+    <table id="schedule"><tbody>
+      {_CUP_SEMIFINALS}
+      {_cup_row("2026-12-11", "OKC", "BOS", "Hinkle Fieldhouse")}
+    </tbody></table>
+    """
+    rows = parse_schedule_html(html, season="2026-27", source_url="https://example.test/december")
+    assert rows[-1]["season_type"] == "Regular Season"
 
 
 @pytest.mark.unit
