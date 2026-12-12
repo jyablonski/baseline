@@ -493,14 +493,13 @@ def test_list_teams_sql_reads_records_from_standings() -> None:
     from queries.teams import LIST_TEAMS
 
     sql = str(LIST_TEAMS)
-    assert "gold.fct_team_game_results" in sql
     assert "season_type = 'Regular Season'" in sql
     # fct_standings already falls back to game results; the SQL must not redo it.
     assert "fct_standings.wins" in sql
     assert "fct_standings.record_source" in sql
     assert "records." not in sql
-    assert "pts_scored_avg" in sql
-    assert "pts_allowed_avg" in sql
+    assert "season_splits.net_rating" in sql
+    assert "last_10_splits.net_rating AS last_10_net_rating" in sql
 
 
 @pytest.mark.unit
@@ -522,8 +521,19 @@ def test_list_teams_game_record_overlay(client, session, mapping_row, query_resu
                         "losses": 26,
                         "win_pct": 0.683,
                         "record_source": "games",
-                        "pts_scored_avg": 116.4,
-                        "pts_allowed_avg": 109.2,
+                        "offensive_rating": 116.4,
+                        "defensive_rating": 109.2,
+                        "net_rating": 7.2,
+                        "last_10_wins": 4,
+                        "last_10_losses": 6,
+                        "last_10_offensive_rating": 108.1,
+                        "last_10_defensive_rating": 112.5,
+                        "last_10_net_rating": -4.4,
+                        "earlier_games": 14,
+                        "earlier_offensive_rating": 119.8,
+                        "earlier_defensive_rating": 107.9,
+                        "earlier_net_rating": 11.9,
+                        "ratings_changed": True,
                     }
                 )
             ]
@@ -537,8 +547,15 @@ def test_list_teams_game_record_overlay(client, session, mapping_row, query_resu
     assert row["losses"] == 26
     assert row["win_pct"] == 0.683
     assert row["record_source"] == "games"
-    assert row["pts_scored_avg"] == 116.4
-    assert row["pts_allowed_avg"] == 109.2
+    assert (row["offensive_rating"], row["defensive_rating"]) == (116.4, 109.2)
+    assert row["net_rating"] == 7.2
+    assert (row["last_10_wins"], row["last_10_losses"]) == (4, 6)
+    assert (row["last_10_offensive_rating"], row["last_10_defensive_rating"]) == (108.1, 112.5)
+    assert row["last_10_net_rating"] == -4.4
+    assert row["earlier_games"] == 14
+    assert (row["earlier_offensive_rating"], row["earlier_defensive_rating"]) == (119.8, 107.9)
+    assert row["earlier_net_rating"] == 11.9
+    assert row["ratings_changed"] is True
 
 
 @pytest.mark.unit

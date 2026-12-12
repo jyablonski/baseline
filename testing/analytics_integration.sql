@@ -247,7 +247,29 @@ CREATE TABLE IF NOT EXISTS gold.fct_player_trends (
     true_shooting_pct_games         NUMERIC[],
     is_qualified                    BOOLEAN NOT NULL,
     trend_direction                 TEXT,
-    trend_rank                      BIGINT
+    trend_rank                      BIGINT,
+    last_10_rank                    BIGINT
+);
+
+CREATE TABLE IF NOT EXISTS gold.fct_team_rating_trends (
+    team_id UUID PRIMARY KEY,
+    season VARCHAR(10) NOT NULL,
+    last_10_games BIGINT NOT NULL,
+    baseline_games BIGINT NOT NULL,
+    offensive_rating_baseline NUMERIC,
+    offensive_rating_change NUMERIC,
+    offensive_rating_z NUMERIC,
+    offensive_rating_changed BOOLEAN NOT NULL,
+    defensive_rating_baseline NUMERIC,
+    defensive_rating_change NUMERIC,
+    defensive_rating_z NUMERIC,
+    defensive_rating_changed BOOLEAN NOT NULL,
+    net_rating_baseline NUMERIC,
+    net_rating_change NUMERIC,
+    net_rating_z NUMERIC,
+    net_rating_changed BOOLEAN NOT NULL,
+    is_qualified BOOLEAN NOT NULL,
+    has_changed BOOLEAN NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS gold.fct_team_stat_splits (

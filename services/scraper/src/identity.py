@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import uuid
 from datetime import date, datetime
 from typing import Any
 
 from catalog.teams import TEAM_CATALOG, normalize_team_alias, team_by_alias
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, and_, select
 from sqlalchemy.orm import Session
 
 from models import (
@@ -22,8 +23,12 @@ from models import (
     TeamExternalId,
 )
 
+logger = logging.getLogger(__name__)
+
 BREF_PROVIDER = "basketball-reference"
 ODDS_PROVIDER = "the-odds-api"
+# Only the NBA Cup final is mapped to ESPN, so a game with this key is the final.
+ESPN_PROVIDER = "espn"
 
 
 class IdentityResolutionError(RuntimeError):
@@ -164,7 +169,7 @@ def _upsert_team_external_id(
     row.valid_to = valid_to or row.valid_to
 
 
-def _upsert_game_external_id(
+def link_game(
     session: Session,
     *,
     game_id: uuid.UUID,
@@ -394,6 +399,91 @@ def ensure_player(
     return player_id
 
 
+def find_game_between(
+    session: Session,
+    *,
+    season: str,
+    game_date: date,
+    team_ids: tuple[uuid.UUID, uuid.UUID],
+) -> Game | None:
+    """The game two teams play on a date, whichever of them is listed as home.
+
+    Two teams meet at most once a day, while the season type and (at a neutral
+    site) the home side are labels that sources can disagree on.
+    """
+    candidates = session.scalars(
+        select(Game).where(
+            Game.season == season,
+            Game.game_date == game_date,
+            Game.home_team_id.in_(team_ids),
+            Game.away_team_id.in_(team_ids),
+        )
+    ).all()
+    if len(candidates) > 1:
+        raise IdentityResolutionError(f"ambiguous game candidate on {game_date}")
+    return candidates[0] if candidates else None
+
+
+def awaiting_bref() -> ColumnElement[bool]:
+    """SQL condition: a Cup final known from ESPN that Basketball-Reference has not listed.
+
+    Its box score and play-by-play have no address to fetch yet.
+    """
+    linked = (
+        select(GameExternalId.game_id)
+        .where(GameExternalId.game_id == Game.game_id, GameExternalId.provider == BREF_PROVIDER)
+        .exists()
+    )
+    return and_(Game.season_type == "Cup", ~linked)
+
+
+def _is_confirmed_cup_final(session: Session, game: Game) -> bool:
+    if game.season_type != "Cup":
+        return False
+    return (
+        session.scalar(
+            select(GameExternalId.external_id).where(
+                GameExternalId.game_id == game.game_id,
+                GameExternalId.provider == ESPN_PROVIDER,
+            )
+        )
+        is not None
+    )
+
+
+def _update_game(
+    session: Session,
+    game: Game,
+    *,
+    season: str,
+    season_type: str,
+    game_date: date,
+    home_team_id: uuid.UUID,
+    away_team_id: uuid.UUID,
+    values: dict[str, Any],
+) -> None:
+    if _is_confirmed_cup_final(session, game):
+        # ESPN decides which game is the final, and usually has the score first:
+        # a schedule row that is still blank must not take either away.
+        season_type = "Cup"
+        values = {key: value for key, value in values.items() if value is not None}
+        if game.status == "Final" and values.get("status") != "Final":
+            home_team_id, away_team_id = game.home_team_id, game.away_team_id
+            values = {
+                key: value
+                for key, value in values.items()
+                if key not in {"status", "home_score", "away_score"}
+            }
+        if home_team_id != game.home_team_id:
+            # Pregame odds and predictions are stored by home side and do not
+            # flip with the game (docs/decisions/0013).
+            logger.warning("NBA Cup final %s changed home side; check its odds", game.game_id)
+    for key, value in values.items():
+        setattr(game, key, value)
+    game.season, game.season_type, game.game_date = season, season_type, game_date
+    game.home_team_id, game.away_team_id = home_team_id, away_team_id
+
+
 def resolve_game(
     session: Session,
     *,
@@ -414,12 +504,18 @@ def resolve_game(
         game = session.get(Game, mapped.game_id)
         if game is None:
             raise IdentityResolutionError(f"orphaned game crosswalk for {provider}:{external_id}")
-        for key, value in (values or {}).items():
-            setattr(game, key, value)
-        game.season, game.season_type, game.game_date = season, season_type, game_date
-        game.home_team_id, game.away_team_id = home_team_id, away_team_id
+        _update_game(
+            session,
+            game,
+            season=season,
+            season_type=season_type,
+            game_date=game_date,
+            home_team_id=home_team_id,
+            away_team_id=away_team_id,
+            values=values or {},
+        )
         game.scraped_at = datetime.now()
-        _upsert_game_external_id(
+        link_game(
             session,
             game_id=game.game_id,
             provider=provider,
@@ -428,16 +524,14 @@ def resolve_game(
         )
         return game.game_id
 
-    candidates = session.scalars(
-        select(Game).where(
-            Game.season == season,
-            Game.season_type == season_type,
-            Game.game_date == game_date,
-            Game.home_team_id == home_team_id,
-            Game.away_team_id == away_team_id,
+    try:
+        game = find_game_between(
+            session,
+            season=season,
+            game_date=game_date,
+            team_ids=(home_team_id, away_team_id),
         )
-    ).all()
-    if len(candidates) > 1:
+    except IdentityResolutionError as exc:
         _record_issue(
             session,
             entity_type="game",
@@ -446,9 +540,11 @@ def resolve_game(
             reason="ambiguous schedule candidate",
             metadata={"season": season, "game_date": game_date.isoformat()},
         )
-        raise IdentityResolutionError(f"ambiguous game candidate for {provider}:{external_id}")
-    game_id = candidates[0].game_id if candidates else uuid.uuid4()
-    if not candidates:
+        raise IdentityResolutionError(
+            f"ambiguous game candidate for {provider}:{external_id}"
+        ) from exc
+    game_id = game.game_id if game is not None else uuid.uuid4()
+    if game is None:
         game_values = {
             "season": season,
             "season_type": season_type,
@@ -460,12 +556,19 @@ def resolve_game(
         game_values.update(values or {})
         session.add(Game(game_id=game_id, **game_values))
     else:
-        game = candidates[0]
-        for key, value in (values or {}).items():
-            setattr(game, key, value)
+        _update_game(
+            session,
+            game,
+            season=season,
+            season_type=season_type,
+            game_date=game_date,
+            home_team_id=home_team_id,
+            away_team_id=away_team_id,
+            values=values or {},
+        )
     session.flush()
     if external_id:
-        _upsert_game_external_id(
+        link_game(
             session,
             game_id=game_id,
             provider=provider,
@@ -477,10 +580,14 @@ def resolve_game(
 
 __all__ = [
     "BREF_PROVIDER",
+    "ESPN_PROVIDER",
     "ODDS_PROVIDER",
     "IdentityResolutionError",
+    "awaiting_bref",
     "ensure_player",
+    "find_game_between",
     "is_abbreviated_player_name",
+    "link_game",
     "resolve_game",
     "resolve_player_id",
     "resolve_team_id",

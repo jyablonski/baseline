@@ -13,6 +13,7 @@ from bs4 import BeautifulSoup, Comment, Tag
 from identity import (
     BREF_PROVIDER,
     IdentityResolutionError,
+    awaiting_bref,
     resolve_game,
     resolve_team_id,
     seed_team_catalog,
@@ -349,6 +350,7 @@ def scrape_todays_games(today: date | None = None, *, days_ahead: int = 7) -> li
                 Game.status == "Final",
                 Game.game_date <= target,
                 ~has_logs,
+                ~awaiting_bref(),
             )
             .order_by(Game.game_date)
             .all()

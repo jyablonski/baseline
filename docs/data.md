@@ -34,23 +34,26 @@ You're done when `curl -s localhost:8000/api/v1/status` returns JSON and `gold.f
 
 Click CLI, `python -m main`. Upserts only — Alembic must have created the tables first.
 
-| Command                           | Writes                                                             |
-| --------------------------------- | ------------------------------------------------------------------ |
-| `scrape-teams` / `scrape-players` | `source.teams`, `source.players`                                   |
-| `scrape-games --season`           | `source.games`                                                     |
-| `scrape-game-logs --season`       | `source.player_game_logs`                                          |
-| `scrape-standings --season`       | `source.standings`                                                 |
-| `scrape-contracts`                | `source.player_contracts`, `source.team_payroll`                   |
-| `scrape-transactions [--season]`  | `source.transactions`, `source.transaction_participants`           |
-| `scrape-injuries`                 | `source.player_injuries` — current snapshot, deletes leavers       |
-| `scrape-odds`                     | `source.game_odds` — needs `ODDS_API_KEY`, else skipped            |
-| `scrape-broadcasts`               | `source.game_broadcasts` — ESPN national TV, next 14 days, no key  |
-| `scrape-reddit`                   | `source.reddit_posts`, `source.reddit_comments` — needs `REDDIT_*` |
-| `scrape-play-by-play`             | `source.play_by_play`                                              |
-| `scrape-daily`                    | the whole basketball daily, ungated                                |
-| `scrape-all [--seasons]`          | teams, players, contracts, current-season data, transactions       |
+| Command                           | Writes                                                              |
+| --------------------------------- | ------------------------------------------------------------------- |
+| `scrape-teams` / `scrape-players` | `source.teams`, `source.players`                                    |
+| `scrape-games --season`           | `source.games`                                                      |
+| `scrape-game-logs --season`       | `source.player_game_logs`                                           |
+| `scrape-standings --season`       | `source.standings`                                                  |
+| `scrape-contracts`                | `source.player_contracts`, `source.team_payroll`                    |
+| `scrape-transactions [--season]`  | `source.transactions`, `source.transaction_participants`            |
+| `scrape-injuries`                 | `source.player_injuries` — current snapshot, deletes leavers        |
+| `scrape-odds`                     | `source.game_odds` — needs `ODDS_API_KEY`, else skipped             |
+| `scrape-broadcasts`               | `source.game_broadcasts` — ESPN national TV, next 14 days, no key   |
+| `scrape-cup-final`                | `source.games` — the NBA Cup final from ESPN, December only, no key |
+| `scrape-reddit`                   | `source.reddit_posts`, `source.reddit_comments` — needs `REDDIT_*`  |
+| `scrape-play-by-play`             | `source.play_by_play`                                               |
+| `scrape-daily`                    | the whole basketball daily, ungated                                 |
+| `scrape-all [--seasons]`          | teams, players, contracts, current-season data, transactions        |
 
 All Basketball-Reference HTML goes through one shared conservative transport with retries. Identity is never guessed from a name alone.
+
+**The NBA Cup final comes from ESPN.** Basketball-Reference can be late with it and does not tell it apart from other Cup games, so ESPN supplies the game and its score, and Basketball-Reference adds the box score and play-by-play when it lists the game ([0013](decisions/0013-espn-decides-the-cup-final.md)).
 
 **Play-by-play is today's Finals only.** The daily scrape passes every current-season Final with no play-by-play yet, chosen separately from the box-score list because BRef can post the two pages at different times. The same `dbt build` then enriches them. Running `scrape-play-by-play` without `--game-id` backfills a whole season and is a deliberate manual operation — the full history is 8–10M rows.
 
@@ -62,7 +65,7 @@ Local `compose run` bind-mounts models and SQL, so YAML and SQL edits need no re
 
 **Staging** views mirror source tables one-to-one. **Intermediate** models do the real work — enriched game logs, contract and injury name matching, transaction participant resolution, play-by-play parsing and scoring.
 
-**Gold** holds the product tables: `dim_players`, `dim_teams`, `fct_player_game_logs`, `fct_player_season_stats`, `fct_player_mvp_scores`, `fct_team_game_results` (Final only), `fct_games_schedule`, `fct_standings`, `fct_player_contracts`, `fct_team_payroll`, `fct_game_predictions`, `fct_player_injuries`, `fct_game_injuries`, `fct_game_odds`, `fct_play_by_play`, `fct_play_by_play_scoring`, `fct_game_flow`, `fct_reddit_posts`, `fct_reddit_comments`, `fct_reddit_entity_mentions`, `fct_reddit_flair`, `fct_transactions`, `fct_transaction_participants`, `fct_prediction_results`, `fct_prediction_scorecard` (per-model evaluation metrics; see [ml.md](ml.md)), `fct_game_upsets`, `fct_game_value`, `fct_game_injury_scores`, `fct_daily_highlights`, `fct_team_stat_splits`, `fct_player_trends`, and the injury marts (all below).
+**Gold** holds the product tables: `dim_players`, `dim_teams`, `fct_player_game_logs`, `fct_player_season_stats`, `fct_player_mvp_scores`, `fct_team_game_results` (Final only), `fct_games_schedule`, `fct_standings`, `fct_player_contracts`, `fct_team_payroll`, `fct_game_predictions`, `fct_player_injuries`, `fct_game_injuries`, `fct_game_odds`, `fct_play_by_play`, `fct_play_by_play_scoring`, `fct_game_flow`, `fct_reddit_posts`, `fct_reddit_comments`, `fct_reddit_entity_mentions`, `fct_reddit_flair`, `fct_transactions`, `fct_transaction_participants`, `fct_prediction_results`, `fct_prediction_scorecard` (per-model evaluation metrics; see [ml.md](ml.md)), `fct_game_upsets`, `fct_game_value`, `fct_game_injury_scores`, `fct_daily_highlights`, `fct_team_stat_splits`, `fct_team_rating_trends`, `fct_player_trends`, and the injury marts (all below).
 
 Materialization is a real decision here — see `services/dbt/AGENTS.md` for the policy. Two things to know:
 
@@ -83,7 +86,7 @@ Each feature's marts, knobs and rules are documented with the feature:
 | `fct_player_injuries`, `fct_game_injuries`, `fct_game_injury_scores`, `int_player_notability` | [Injuries](features/injuries.md)                                                             |
 | `fct_games_schedule` (back-to-backs, national TV), `fct_game_odds`                            | [Schedule](features/schedule.md)                                                             |
 | `fct_team_stat_splits`                                                                        | [Team stats](features/team-stats.md)                                                         |
-| `fct_standings`                                                                               | [Teams and standings](features/teams.md)                                                     |
+| `fct_standings`, `fct_team_rating_trends`                                                     | [Teams and standings](features/teams.md)                                                     |
 | `fct_game_flow`, `fct_play_by_play*`                                                          | [Game page](features/game-page.md), [Results and notables](features/results-and-notables.md) |
 | `fct_game_predictions`, `fct_prediction_*`                                                    | [Predictions](features/predictions.md)                                                       |
 | contracts, payroll, transactions                                                              | [Transactions and contracts](features/transactions-and-contracts.md)                         |

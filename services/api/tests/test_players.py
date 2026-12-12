@@ -690,6 +690,38 @@ def test_list_players_mvp_sort_binds_season(client, session, mapping_row, query_
 
 
 @pytest.mark.unit
+def test_list_players_last_10_sort(client, session, mapping_row, query_result) -> None:
+    session.queue = [
+        query_result(scalar=1),
+        query_result(
+            [
+                mapping_row(
+                    {
+                        "player_id": PLAYER_KAWHI,
+                        "full_name": "Kawhi Leonard",
+                        "is_active": True,
+                        "last_10_games": 10,
+                        "last_10_end_date": "2025-01-08",
+                        "last_10_mvp_game_score": 28.1,
+                        "last_10_ppg": 31.2,
+                        "last_10_rank": 1,
+                        "trend_direction": "up",
+                    }
+                )
+            ]
+        ),
+    ]
+    response = client.get("/api/v1/players", params={"sort": "last_10"})
+    assert response.status_code == 200
+    row = response.json()["data"][0]
+    assert (row["last_10_rank"], row["last_10_games"]) == (1, 10)
+    assert row["last_10_end_date"] == "2025-01-08"
+    assert (row["last_10_mvp_game_score"], row["last_10_ppg"]) == (28.1, 31.2)
+    assert row["trend_direction"] == "up"
+    assert "fct_player_trends.last_10_rank NULLS LAST" in str(session.calls[1][0])
+
+
+@pytest.mark.unit
 def test_list_players_rejects_bad_sort(client, session) -> None:
     response = client.get("/api/v1/players", params={"sort": "ppg"})
     assert response.status_code == 400

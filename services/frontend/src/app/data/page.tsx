@@ -95,7 +95,7 @@ const DERIVED = [
     title: "Team ratings",
     pages: "Teams",
     detail:
-      "Points scored and allowed per 100 possessions, and possessions per 48 minutes (pace), summed from both teams' box scores. Possessions are FGA − ORB + TOV + 0.44 × FTA, averaged across the two sides so offense and defense share one count.",
+      "Points scored and allowed per 100 possessions, and possessions per 48 minutes (pace), summed from both teams' box scores. Possessions are FGA − ORB + TOV + 0.44 × FTA, averaged across the two sides so offense and defense share one count. The Last 10 plot marks a team whose ratings moved from its up to 20 earlier games by more than its usual game-to-game swings, the same test as player form.",
   },
   {
     title: "Back-to-backs",

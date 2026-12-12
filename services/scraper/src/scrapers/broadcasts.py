@@ -1,7 +1,7 @@
 """National TV listings for the upcoming slate from ESPN's scoreboard JSON.
 
-Basketball-Reference and The Odds API carry no broadcaster, so this is the one
-field ESPN supplies. The endpoint is public and unkeyed but undocumented, and
+Basketball-Reference and The Odds API carry no broadcaster, so ESPN supplies it
+(and the NBA Cup final, in ``scrapers.cup_final``). The endpoint is public and unkeyed but undocumented, and
 it only answers for a single day: a date range returns HTTP 400.
 """
 

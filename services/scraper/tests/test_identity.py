@@ -7,10 +7,10 @@ from catalog.teams import TEAM_CATALOG
 from identity import (
     BREF_PROVIDER,
     IdentityResolutionError,
-    _upsert_game_external_id,
     _upsert_player_external_id,
     _upsert_team_external_id,
     ensure_player,
+    link_game,
     resolve_game,
     resolve_team_id,
     seed_team_catalog,
@@ -240,9 +240,7 @@ def test_identity_crosswalk_conflicts_are_rejected() -> None:
     game_key = (BREF_PROVIDER, "game-1")
     session.rows[(GameExternalId, game_key)] = SimpleNamespace(game_id=uuid4(), metadata_json={})
     with pytest.raises(IdentityResolutionError, match="already mapped"):
-        _upsert_game_external_id(
-            session, game_id=uuid4(), provider=BREF_PROVIDER, external_id="game-1"
-        )
+        link_game(session, game_id=uuid4(), provider=BREF_PROVIDER, external_id="game-1")
 
 
 @pytest.mark.unit

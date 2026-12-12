@@ -31,7 +31,7 @@ Prefer [docs/](docs/) and root [README.md](README.md) over inventing behavior.
 
 ## Service map
 
-- `services/scraper` — Basketball-Reference only (no NBA Stats / `nba_api`; Baseline owns UUID identities and providers map onto them) → schema `source`, plus The Odds API, ESPN national TV and Reddit. Gating, schedules and alerts: [docs/operations.md](docs/operations.md)
+- `services/scraper` — Basketball-Reference only (no NBA Stats / `nba_api`; Baseline owns UUID identities and providers map onto them) → schema `source`, plus The Odds API, ESPN (national TV and the NBA Cup final, [0013](docs/decisions/0013-espn-decides-the-cup-final.md)) and Reddit. Gating, schedules and alerts: [docs/operations.md](docs/operations.md)
 - `services/migrate` — Alembic for source tables only (`make db-migrate`); shared by all services
 - `services/dbt` — dbt `source` → `silver` (staging/intermediate) + `gold` (marts). Marts are described per feature in [docs/features/](docs/features/) and in [docs/data.md](docs/data.md). Agent notes: `services/dbt/AGENTS.md`
 - `services/ml` — pregame win probability (Elo v0–v3, logit v1); Python 3.14, profile `tools`; reads gold, writes `source.game_predictions`. See [docs/features/predictions.md](docs/features/predictions.md) and [docs/ml.md](docs/ml.md)

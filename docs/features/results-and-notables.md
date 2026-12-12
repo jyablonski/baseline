@@ -39,7 +39,7 @@ related:
 
 ## How it works
 
-The week strip reads `GET /api/v1/games/days?from=&to=` once per visible week: each date with games in the range, counted as `total`, `final`, `live` (tipped by the Eastern clock but not Final, which includes awaiting a final) and `scheduled` (not yet tipped). A finished day reads `GET /api/v1/games?game_date=` (that day's results with each side's conference, `series_game_number` in the playoffs, the `lead_highlight` headline, and `largest_lead_blown` from `gold.fct_game_flow`, the winner's biggest deficit, null without play-by-play). Results are requested for dates up to today, games still to finish for dates from the Eastern date three hours ago, so today can carry both. The calendar's dots join `GET /api/v1/games/dates` (every date with a Final game, also the season the notables use) with `GET /api/v1/schedule/dates` from today. Comebacks, Closest games and Largest margins read `gold.fct_game_flow`; Upsets read `gold.fct_game_upsets`.
+The week strip reads `GET /api/v1/games/days?from=&to=` once per visible week: each date with games in the range, counted as `total`, `final`, `live` (tipped by the Eastern clock but not Final, which includes awaiting a final) and `scheduled` (not yet tipped). A finished day reads `GET /api/v1/games?game_date=` (that day's results with each side's conference, `series_game_number` in the playoffs, the `lead_highlight` headline, and `largest_lead_blown` from `gold.fct_game_flow`, the winner's biggest deficit, null without play-by-play). Results are requested for dates up to today, games still to finish for dates from the Eastern date three hours ago, so today can carry both. An earlier date asks for unfinished games only when its strip count has more games than finals, so a game whose final never arrived shows as "Awaiting final" rather than an empty day. The calendar's dots join `GET /api/v1/games/dates` (every date with a Final game, also the season the notables use) with `GET /api/v1/schedule/dates` from today. Comebacks, Closest games and Largest margins read `gold.fct_game_flow`; Upsets read `gold.fct_game_upsets`.
 
 Settled picks come from the visitor's pick sheet, already loaded through the picks server action, matched to rows by `game_id`. `GET /api/v1/games` stays public and user-free: the browser calls it with no identity, and account data only travels through server actions with `ACCOUNTS_API_TOKEN`.
 
@@ -59,6 +59,7 @@ Settled picks come from the visitor's pick sheet, already loaded through the pic
 
 ## Gotchas
 
+- A postponed game keeps its date and never goes Final, so its original day keeps listing it as "Awaiting final" (the TODO in `services/scraper/src/queries/catch_up.py`).
 - A game without play-by-play has no flow, so it is missing from Comebacks, Closest games and Largest margins, and its `largest_lead_blown` is null.
 
 ## Out of scope

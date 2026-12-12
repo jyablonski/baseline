@@ -18,3 +18,5 @@ Each record has a status (`Accepted`, or `Superseded by NNNN`), the date it was 
 | [0010](0010-cookieless-self-hosted-analytics.md) | Visitor analytics are cookieless and self-hosted (Umami)                                             |
 | [0011](0011-injury-roster-mismatch-warns.md)     | An injury-report team that disagrees with the roster warns rather than failing dbt                   |
 | [0012](0012-roster-moves-are-dated.md)           | A roster move is dated, and that date, not the transactions log, excuses a team mismatch in dbt      |
+| [0013](0013-espn-decides-the-cup-final.md)       | ESPN decides which game is the NBA Cup final, and scores it                                          |
+| [0014](0014-ratings-plot-marks.md)               | The ratings plot marks a team's move from its earlier games, only past its usual swings              |

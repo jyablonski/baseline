@@ -11,17 +11,54 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/query-state";
 import { useDebounce } from "@/hooks/use-debounce";
 import { useSeason } from "@/hooks/use-season";
 import { api, queryErrorMessage } from "@/lib/api";
-import { formatNumber, formatStat } from "@/lib/format";
+import { formatNumber, formatShortDate, formatStat } from "@/lib/format";
+import { GAMES_WINDOWS, type GamesWindow } from "@/lib/games-window";
 import { playerHref, withSeason } from "@/lib/nav";
-import type { PlayerSort } from "@/lib/types";
+import { TREND_DIRECTION_LABEL } from "@/lib/player-trends";
+import type { PlayerSort, PlayerSummary } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 10;
 
-const SORT_OPTIONS: { value: PlayerSort; label: string }[] = [
+const SORT_OPTIONS: { value: "mvp" | "name"; label: string }[] = [
   { value: "mvp", label: "MVP rank" },
   { value: "name", label: "Name" },
 ];
+
+/** The table's numbers for one view, so both share a row. */
+function viewStats(player: PlayerSummary, view: GamesWindow) {
+  return view === "last_10"
+    ? {
+        rank: player.last_10_rank,
+        mvp: player.last_10_mvp_game_score,
+        games: player.last_10_games,
+        ppg: player.last_10_ppg,
+        rpg: player.last_10_rpg,
+        apg: player.last_10_apg,
+      }
+    : {
+        rank: player.mvp_rank,
+        mvp: player.mvp_score,
+        games: player.career_games_played,
+        ppg: player.career_ppg,
+        rpg: player.career_rpg,
+        apg: player.career_apg,
+      };
+}
+
+function TrendMark({ direction }: { direction: PlayerSummary["trend_direction"] }) {
+  if (direction !== "up" && direction !== "down") return null;
+  return (
+    <span
+      role="img"
+      aria-label={TREND_DIRECTION_LABEL[direction]}
+      title={TREND_DIRECTION_LABEL[direction]}
+      className={cn("ml-1.5 text-xs", direction === "up" ? "text-primary" : "text-destructive")}
+    >
+      {direction === "up" ? "▲" : "▼"}
+    </span>
+  );
+}
 
 export default function PlayersPage() {
   return (
@@ -37,7 +74,8 @@ function PlayersDirectory() {
   const { season, isLoading: seasonLoading } = useSeason();
   const [search, setSearch] = useState(() => searchParams.get("search") ?? "");
   const [teamId, setTeamId] = useState("");
-  const [sort, setSort] = useState<PlayerSort>("mvp");
+  const [sort, setSort] = useState<"mvp" | "name">("mvp");
+  const [selectedView, setSelectedView] = useState<GamesWindow>("season");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [page, setPage] = useState(0);
   const debounced = useDebounce(search, 300);
@@ -61,13 +99,25 @@ function PlayersDirectory() {
     router.replace(params.toString() ? `/players?${params}` : "/players");
   }, [debounced, router, searchParams]);
 
+  // One row answers whether anybody has a ranked last 10 yet; until then there is
+  // no switch, since the two views would be the same games.
+  const lastTenQuery = useQuery({
+    queryKey: ["players", "has-last-10", season],
+    queryFn: () =>
+      api.searchPlayers("", { season: season || undefined, sort: "last_10", limit: 1 }),
+    enabled: !seasonLoading,
+  });
+  const hasLastTen = lastTenQuery.data?.data[0]?.last_10_rank != null;
+  const view = hasLastTen ? selectedView : "season";
+  const querySort: PlayerSort = view === "last_10" && sort === "mvp" ? "last_10" : sort;
+
   const playersQuery = useQuery({
-    queryKey: ["players", debounced, teamId, season, sort, page],
+    queryKey: ["players", debounced, teamId, season, querySort, page],
     queryFn: () =>
       api.searchPlayers(debounced.trim(), {
         team_id: teamId || undefined,
         season: season || undefined,
-        sort,
+        sort: querySort,
         limit: PAGE_SIZE,
         offset: page * PAGE_SIZE,
       }),
@@ -134,6 +184,7 @@ function PlayersDirectory() {
             <button
               key={option.value}
               type="button"
+              aria-pressed={sort === option.value}
               onClick={() => {
                 setSort(option.value);
                 setPage(0);
@@ -144,6 +195,24 @@ function PlayersDirectory() {
             </button>
           ))}
         </div>
+        {hasLastTen ? (
+          <div className="flex border border-border" role="group" aria-label="Games">
+            {GAMES_WINDOWS.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                aria-pressed={view === option.value}
+                onClick={() => {
+                  setSelectedView(option.value);
+                  setPage(0);
+                }}
+                className={cn("seg-btn", view === option.value && "seg-btn-active")}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
         <div className="ml-auto flex items-center gap-3">
           {selected.size > 0 ? (
             <span className="text-sm text-muted-foreground">{selected.size} selected</span>
@@ -172,6 +241,13 @@ function PlayersDirectory() {
         />
       ) : (
         <div className="space-y-2">
+          {view === "last_10" ? (
+            <p className="text-sm text-ink-2">
+              Each player&apos;s last 10 games, ranked by average MVP game score (10 games and 15
+              minutes a game to rank). <span className="text-primary">▲</span>{" "}
+              <span className="text-destructive">▼</span> moved past the player&apos;s usual swings.
+            </p>
+          ) : null}
           <div className="overflow-x-auto">
             <table className="data-table">
               <thead>
@@ -181,51 +257,59 @@ function PlayersDirectory() {
                   <th>Name</th>
                   <th>Team</th>
                   <th>Pos</th>
-                  <th className="text-right">MVP</th>
+                  <th className="text-right">{view === "last_10" ? "Avg MVP" : "MVP"}</th>
                   <th className="text-right">GP</th>
                   <th className="text-right">PPG</th>
                   <th className="text-right">RPG</th>
                   <th className="text-right">APG</th>
-                  <th className="pl-4">Status</th>
+                  <th className="pl-4">{view === "last_10" ? "Last game" : "Status"}</th>
                 </tr>
               </thead>
               <tbody>
-                {players.map((player) => (
-                  <tr
-                    key={player.player_id}
-                    className={selected.has(player.player_id) ? "bg-row-selected" : undefined}
-                  >
-                    <td>
-                      <Checkbox
-                        checked={selected.has(player.player_id)}
-                        onCheckedChange={() => togglePlayer(player.player_id)}
-                      />
-                    </td>
-                    <td className="tabular text-right text-muted-foreground">
-                      {player.mvp_rank ?? "—"}
-                    </td>
-                    <td>
-                      <Link
-                        href={playerHref(player.full_name)}
-                        className="text-primary hover:underline"
-                      >
-                        {player.full_name}
-                      </Link>
-                    </td>
-                    <td className="font-semibold">{player.team_abbreviation ?? "—"}</td>
-                    <td className="whitespace-nowrap">{player.position ?? "—"}</td>
-                    <td className="tabular text-right">{formatStat(player.mvp_score)}</td>
-                    <td className="tabular text-right">
-                      {formatNumber(player.career_games_played)}
-                    </td>
-                    <td className="tabular text-right">{formatStat(player.career_ppg)}</td>
-                    <td className="tabular text-right">{formatStat(player.career_rpg)}</td>
-                    <td className="tabular text-right">{formatStat(player.career_apg)}</td>
-                    <td className="pl-4 text-muted-foreground">
-                      {player.is_active ? "Active" : "Inactive"}
-                    </td>
-                  </tr>
-                ))}
+                {players.map((player) => {
+                  const stats = viewStats(player, view);
+                  return (
+                    <tr
+                      key={player.player_id}
+                      className={selected.has(player.player_id) ? "bg-row-selected" : undefined}
+                    >
+                      <td>
+                        <Checkbox
+                          checked={selected.has(player.player_id)}
+                          onCheckedChange={() => togglePlayer(player.player_id)}
+                        />
+                      </td>
+                      <td className="tabular text-right text-muted-foreground">
+                        {stats.rank ?? "—"}
+                      </td>
+                      <td>
+                        <Link
+                          href={playerHref(player.full_name)}
+                          className="text-primary hover:underline"
+                        >
+                          {player.full_name}
+                        </Link>
+                        {view === "last_10" ? (
+                          <TrendMark direction={player.trend_direction} />
+                        ) : null}
+                      </td>
+                      <td className="font-semibold">{player.team_abbreviation ?? "—"}</td>
+                      <td className="whitespace-nowrap">{player.position ?? "—"}</td>
+                      <td className="tabular text-right">{formatStat(stats.mvp)}</td>
+                      <td className="tabular text-right">{formatNumber(stats.games)}</td>
+                      <td className="tabular text-right">{formatStat(stats.ppg)}</td>
+                      <td className="tabular text-right">{formatStat(stats.rpg)}</td>
+                      <td className="tabular text-right">{formatStat(stats.apg)}</td>
+                      <td className="pl-4 whitespace-nowrap text-muted-foreground">
+                        {view === "last_10"
+                          ? formatShortDate(player.last_10_end_date)
+                          : player.is_active
+                            ? "Active"
+                            : "Inactive"}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

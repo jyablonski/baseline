@@ -714,6 +714,25 @@ def test_player_mvp_ladder(integration_client) -> None:
     assert all(row["mvp_rank"] is None for row in unscored.json()["data"])
     assert unscored.json()["data"][0]["mvp_season"] == "2023-24"
 
+
+@pytest.mark.integration
+def test_player_last_10_ranking(integration_client) -> None:
+    response = integration_client.get("/api/v1/players", params={"sort": "last_10"})
+    assert response.status_code == 200
+    curry, kawhi = response.json()["data"]
+    assert (curry["full_name"], curry["last_10_rank"]) == ("Stephen Curry", 1)
+    assert (curry["last_10_games"], curry["last_10_end_date"]) == (10, "2025-01-08")
+    assert (curry["last_10_mvp_game_score"], curry["last_10_ppg"]) == (28.1, 31.2)
+    assert curry["trend_direction"] == "up"
+    # Three games: his averages show, but he is not ranked, though he leads the season.
+    assert (kawhi["mvp_rank"], kawhi["last_10_rank"]) == (1, None)
+    assert (kawhi["last_10_games"], kawhi["last_10_ppg"]) == (3, 24.0)
+
+    other = integration_client.get(
+        "/api/v1/players", params={"sort": "last_10", "season": "2023-24"}
+    )
+    assert all(row["last_10_games"] is None for row in other.json()["data"])
+
     curry = integration_client.get(f"/api/v1/players/{PLAYER_CURRY}")
     assert curry.json()["data"]["mvp_rank"] == 2
 
@@ -790,6 +809,43 @@ def test_teams_directory_records(integration_client) -> None:
     assert by_abbr["GSW"]["wins"] == 50
     assert by_abbr["GSW"]["nickname"] == "Warriors"
     assert by_abbr["CHI"]["conference"] == "East"
+
+
+@pytest.mark.integration
+def test_team_list_carries_season_and_last_10_ratings(integration_client) -> None:
+    response = integration_client.get("/api/v1/teams", params={"season": "2024-25"})
+    assert response.status_code == 200
+    body = response.json()
+    teams = {row["abbreviation"]: row for row in body["data"]}
+    # The split joins add columns, never rows.
+    assert len(teams) == len(body["data"]) == body["meta"]["total"]
+    gsw = teams["GSW"]
+    assert (gsw["offensive_rating"], gsw["defensive_rating"], gsw["net_rating"]) == (
+        129.6,
+        113.4,
+        16.2,
+    )
+    # Its last_10 row is seeded with a record but no possessions, so no ratings.
+    assert (gsw["last_10_wins"], gsw["last_10_losses"]) == (1, 1)
+    assert gsw["last_10_net_rating"] is None
+    # LAC has no last_10 row at all.
+    assert teams["LAC"]["net_rating"] == -16.2
+    assert teams["LAC"]["last_10_wins"] is None
+
+
+@pytest.mark.integration
+def test_team_list_compares_with_earlier_games_once_there_are_enough(integration_client) -> None:
+    response = integration_client.get("/api/v1/teams", params={"season": "2024-25"})
+    assert response.status_code == 200
+    teams = {row["abbreviation"]: row for row in response.json()["data"]}
+    gsw = teams["GSW"]
+    assert gsw["earlier_games"] == 12
+    assert (gsw["earlier_offensive_rating"], gsw["earlier_defensive_rating"]) == (118.2, 110.4)
+    assert gsw["earlier_net_rating"] == 7.8
+    assert gsw["ratings_changed"] is True
+    # LAC is seeded with too few earlier games to qualify.
+    assert teams["LAC"]["earlier_games"] is None
+    assert teams["LAC"]["ratings_changed"] is None
 
 
 @pytest.mark.integration

@@ -1,0 +1,50 @@
+version: 2
+
+models:
+  - name: int_team_game_boxes
+    description: >
+      Team box scores summed from player game logs, each beside its opponent's,
+      for the current season's Regular Season, with the possessions the team
+      ratings divide by and how many games ago it was. The shared base of
+      fct_team_stat_splits and fct_team_rating_trends.
+    config:
+      materialized: table
+      meta:
+        grain: One row per team per Regular Season game this season with both teams' player logs in.
+    data_tests:
+      - dbt_expectations.expect_compound_columns_to_be_unique:
+          arguments:
+            column_list: ["team_id", "game_id"]
+    columns:
+      - name: game_id
+        description: Baseline game UUID.
+        data_tests:
+          - not_null
+      - name: team_id
+        description: Baseline team UUID.
+        data_tests:
+          - not_null
+      - name: season
+        description: NBA season label, the newest with a Regular Season Final.
+        data_tests:
+          - not_null
+      - name: game_date
+        description: Eastern date of the game.
+        data_tests:
+          - not_null
+      - name: location
+        description: home or away.
+      - name: is_win
+        description: True when the team won.
+      - name: minutes
+        description: Team minutes, 240 in regulation.
+      - name: points
+        description: Points scored. The other box columns are the team's totals, and opponent_ columns the other side's.
+      - name: opponent_points
+        description: Points allowed.
+      - name: possessions
+        description: FGA - ORB + TOV + 0.44 * FTA averaged over both teams; null when either box lacks the rebound split.
+      - name: games_ago
+        description: The team's games numbered newest first, 1 = its latest.
+        data_tests:
+          - not_null

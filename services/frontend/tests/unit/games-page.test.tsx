@@ -304,6 +304,22 @@ describe("games page", () => {
     ).toBeInTheDocument();
   });
 
+  it("lists a past game whose final never arrived as awaiting it", async () => {
+    nav.set("date=2026-10-21");
+    api.listGames.mockResolvedValue(page([]));
+    api.listGameDays.mockResolvedValue(
+      page([{ date: "2026-10-21", total: 1, final: 0, live: 1, scheduled: 0 }])
+    );
+    const late = { ...SCHEDULE[0], game_id: "late-final", game_date: "2026-10-21" };
+    api.listSchedule.mockResolvedValue(page([late, ...SCHEDULE]));
+    renderPage();
+    expect(await screen.findByTestId("game-status")).toHaveTextContent("Awaiting final");
+    expect(screen.getAllByTitle("Game preview").map((link) => link.getAttribute("href"))).toEqual([
+      "/games/late-final",
+    ]);
+    expect(screen.getByText("1 game · ET")).toBeInTheDocument();
+  });
+
   it("shows a future day's schedule, with no results request", async () => {
     nav.set("date=2026-10-24");
     renderPage();

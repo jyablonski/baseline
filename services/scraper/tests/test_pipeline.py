@@ -258,6 +258,7 @@ def test_execute_contracts_reports_combined_rows(monkeypatch: pytest.MonkeyPatch
 def test_execute_scrape(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("pipeline.scrape_todays_games", lambda: [])
     monkeypatch.setattr("pipeline.games_missing_play_by_play", lambda: [])
+    monkeypatch.setattr("pipeline.scrape_cup_final", lambda: 0)
     monkeypatch.setattr("pipeline.scrape_standings", lambda season: 30)
     monkeypatch.setattr("pipeline.scrape_injuries", lambda: 4)
     monkeypatch.setattr("pipeline.scrape_odds", lambda: 0)
@@ -363,6 +364,7 @@ def test_a_broadcasts_failure_does_not_fail_the_daily_scrape(
     """ESPN is an optional extra: its outage must not stop the run before dbt."""
     monkeypatch.setattr("pipeline.scrape_todays_games", lambda: [])
     monkeypatch.setattr("pipeline.games_missing_play_by_play", lambda: [])
+    monkeypatch.setattr("pipeline.scrape_cup_final", lambda: 0)
     monkeypatch.setattr("pipeline.scrape_standings", lambda season: 30)
     monkeypatch.setattr("pipeline.scrape_injuries", lambda: 12)
     monkeypatch.setattr("pipeline.scrape_odds", lambda: 0)
@@ -398,6 +400,7 @@ def test_daily_records_skipped_sources_rather_than_omitting_them(
     monkeypatch.setattr("pipeline.scrape_broadcasts", lambda: 9)
     monkeypatch.setattr("pipeline.scrape_todays_games", lambda: [])
     monkeypatch.setattr("pipeline.games_missing_play_by_play", lambda: [])
+    monkeypatch.setattr("pipeline.scrape_cup_final", lambda: 0)
     monkeypatch.setattr("pipeline.scrape_standings", lambda season: 30)
     monkeypatch.setattr("pipeline.scrape_injuries", lambda: 12)
 
@@ -1124,6 +1127,10 @@ class _CatchUpHarness:
             "pipeline.mark_scrape_success", lambda session: self.marked.append(True)
         )
         monkeypatch.setattr("pipeline.post_webhook_text", lambda text: self.posted.append(text))
+        self.cup_final_days: list[object] = []
+        monkeypatch.setattr(
+            "pipeline.scrape_cup_final", lambda *, days: self.cup_final_days.append(days) or 0
+        )
         monkeypatch.setattr("pipeline.scrape_todays_games", lambda: [{"game_id": "g1"}])
         monkeypatch.setattr("pipeline.games_missing_play_by_play", lambda: ["g1"])
         monkeypatch.setattr("pipeline.scrape_logs_for_games", lambda games: 24)
@@ -1174,6 +1181,23 @@ def test_catch_up_loads_late_games_and_reports_a_change(monkeypatch: pytest.Monk
     ]
     # Everything landed, so even the final attempt stays quiet.
     assert harness.posted == []
+
+
+@pytest.mark.unit
+def test_catch_up_asks_espn_only_about_last_night(monkeypatch: pytest.MonkeyPatch) -> None:
+    harness = _CatchUpHarness(monkeypatch, gaps=[[_gap()], []])
+    run_catch_up(now=datetime(2026, 12, 12, 9, 0))
+    assert harness.cup_final_days == [[date(2026, 12, 11)]]
+
+
+@pytest.mark.unit
+def test_a_cup_final_failure_does_not_fail_the_catch_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    _CatchUpHarness(monkeypatch, gaps=[[_gap()], []])
+    monkeypatch.setattr(
+        "pipeline.scrape_cup_final",
+        lambda **kwargs: (_ for _ in ()).throw(RuntimeError("ESPN HTTP 503")),
+    )
+    assert run_catch_up()["status"] == "success"
 
 
 @pytest.mark.unit
