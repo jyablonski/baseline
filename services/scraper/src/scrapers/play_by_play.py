@@ -11,7 +11,7 @@ from typing import Any
 from uuid import UUID
 
 from bs4 import BeautifulSoup, Comment, Tag
-from identity import BREF_PROVIDER, ensure_player, resolve_team_id, seed_team_catalog
+from identity import BREF_PROVIDER, awaiting_bref, ensure_player, resolve_team_id, seed_team_catalog
 from sqlalchemy import select
 
 from db import get_session, upsert_rows
@@ -298,6 +298,7 @@ def games_missing_play_by_play(today: date | None = None) -> list[str]:
                 Game.status == "Final",
                 Game.game_date <= target,
                 ~has_events,
+                ~awaiting_bref(),
             )
             .order_by(Game.game_date, Game.game_id)
         ).all()

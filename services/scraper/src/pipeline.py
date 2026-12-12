@@ -59,6 +59,7 @@ from queries.scrape_source_runs import INSERT_SOURCE_RUN, SELECT_UNHEALTHY_SOURC
 from scrapers import current_season
 from scrapers.broadcasts import scrape_broadcasts
 from scrapers.contracts import scrape_contracts
+from scrapers.cup_final import scrape_cup_final
 from scrapers.games import scrape_games, scrape_todays_games
 from scrapers.injuries import scrape_injuries
 from scrapers.odds import scrape_odds
@@ -298,6 +299,9 @@ def execute_scrape(
     """Run the scrape implied by ``action``. Returns (rows_or_games, detail)."""
     collector = alert if alert is not None else SyncAlert(action)
     if action == "daily":
+        # First, so the schedule scrape below finds the final already stored and
+        # attaches to it. Optional for the same reason as broadcasts.
+        collector.try_run("cup_final", scrape_cup_final, optional=True)
         pending = collector.try_run("todays_games", _pending_games, rows=_pending_rows)
         daily_season = current_season()
         n_standings = collector.try_run(
@@ -737,7 +741,7 @@ def recovered_steps(steps: Sequence[StepOutcome]) -> list[StepOutcome]:
 def run_catch_up(*, final: bool = False, now: datetime | None = None) -> dict[str, Any]:
     """Re-scrape last night's games while any are still missing data.
 
-    Only the game half of the daily (schedule, box scores, play-by-play):
+    Only the game half of the daily (Cup final, schedule, box scores, play-by-play):
     standings, odds, injuries and reddit already ran at the daily and would
     only burn API quota hourly. Returns ``changed`` so the caller knows
     whether dbt has anything new to build.
@@ -776,6 +780,7 @@ def run_catch_up(*, final: bool = False, now: datetime | None = None) -> dict[st
 
     alert = SyncAlert("catch-up")
     try:
+        alert.try_run("cup_final", lambda: scrape_cup_final(days=[game_date]), optional=True)
         pending = alert.try_run("todays_games", _pending_games, rows=_pending_rows)
         log_games, pbp_game_ids = pending or ([], [])
         log_count, pbp_count = _scrape_game_data(alert, log_games, pbp_game_ids)

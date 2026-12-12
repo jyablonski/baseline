@@ -103,7 +103,33 @@ test("teams page plots each team as a bare logo marker", async ({ page }) => {
   const picker = scatter.getByRole("combobox", { name: "Highlight" });
   await picker.selectOption({ index: 1 });
   await expect(scatter.locator("circle")).toHaveCount(1);
-  await expect(scatter.getByRole("button", { name: "Last 15" })).toHaveCount(0);
+
+  // GSW has been better lately: its logo moves right and up on the switch.
+  const gsw = scatter.locator("a[href='/teams/golden-state-warriors'] image");
+  const season = await gsw.boundingBox();
+  await scatter.getByRole("button", { name: "Last 10" }).click();
+  await expect(scatter.getByText(/each team's last 10/)).toBeVisible();
+  const lastTen = await gsw.boundingBox();
+  expect(lastTen!.x).toBeGreaterThan(season!.x);
+  expect(lastTen!.y).toBeLessThan(season!.y);
+  // GSW and BOS moved past their usual swings; a line shows only for a team picked or hovered.
+  await expect(scatter.locator("[data-mark]")).toHaveCount(2);
+  await picker.selectOption({ index: 0 });
+  await expect(scatter.locator("[data-tail]")).toHaveCount(0);
+  await gsw.hover();
+  await expect(scatter.getByRole("row", { name: /^Net \+11\.3 .*14\.7 better$/ })).toBeVisible();
+  await expect(scatter.locator("[data-tail='better']")).toHaveCount(1);
+  // The tooltip leaves the line's start in view.
+  const start = (await scatter.locator("[data-tail='better'] circle").boundingBox())!;
+  const tip = (await scatter.locator(".recharts-tooltip-wrapper").boundingBox())!;
+  const startHidden =
+    start.x + start.width > tip.x &&
+    start.x < tip.x + tip.width &&
+    start.y + start.height > tip.y &&
+    start.y < tip.y + tip.height;
+  expect(startHidden).toBe(false);
+  await scatter.locator("a[href='/teams/miami-heat'] image").hover();
+  await expect(scatter.locator("[data-tail='steady']")).toHaveCount(1);
 });
 
 test("teams directory surfaces the API failure instead of an empty grid", async ({ page }) => {

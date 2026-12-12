@@ -19,8 +19,25 @@ class TeamSummary(BaseModel):
     losses: int | None = None
     win_pct: float | None = None
     record_source: str | None = None
-    pts_scored_avg: float | None = None
-    pts_allowed_avg: float | None = None
+    # Points per 100 possessions from fct_team_stat_splits, only on the team list.
+    # Null until the team has a game with the rebound split. last_10 is the newest
+    # 10 Regular Season games, or all of them before the team has played 10.
+    offensive_rating: float | None = None
+    defensive_rating: float | None = None
+    net_rating: float | None = None
+    last_10_wins: int | None = None
+    last_10_losses: int | None = None
+    last_10_offensive_rating: float | None = None
+    last_10_defensive_rating: float | None = None
+    last_10_net_rating: float | None = None
+    # The up to 20 games before those 10 (fct_team_rating_trends), all null until
+    # there are 5. ratings_changed: offense, defense or net moved past the team's
+    # usual game-to-game swings.
+    earlier_games: int | None = None
+    earlier_offensive_rating: float | None = None
+    earlier_defensive_rating: float | None = None
+    earlier_net_rating: float | None = None
+    ratings_changed: bool | None = None
 
 
 class TeamRecord(BaseModel):

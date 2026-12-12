@@ -21,13 +21,14 @@ related:
 
 - **Player page, "Form"**, under the season band: a Trending up / Trending down / Steady tag; a sentence ("Last 10 games: 31.2 points a game, against 26.0 in the 20 games before."); the window's dates; four tiles (MVP game score, then the three box stats that moved most past their usual swings, filled out with points, rebounds and assists), each with the last-10 value, "▲ +5.5" or "steady", "prior 20: 22.6" and a sparkline of each game over a dashed line at the earlier average; and "All stats · 5 of 12 changed", a folded table of every stat (last 10, earlier, change, season).
 - **Team page, Overview, "Who's trending"**: up to three rising and three falling players on the current roster, each row naming one stat ("Points 31.2 · was 26.0") with its sparkline and change. The rows are grouped by each player's overall label (the same as their page); the stat is the one that moved most past its swings, or MVP game score when no box stat did. Steady players are in neither list.
+- **`/players`, Last 10:** the directory ranked by `last_10_rank`, with a ▲ / ▼ for anyone trending ([players.md](players.md)).
 - **Before a player qualifies, nothing.** No heading, empty state or "check back later". The same when the API errors. In 2026-27 the first players qualify around 15 games in.
 
 ## How it works
 
 `gold.fct_player_trends` holds one row per player with a game played in the current Regular Season. It numbers each player's games with minutes newest first: the newest `trend_window_games` are the last 10, and the up to `trend_baseline_games` before them are the baseline ("earlier games"), this season only. Every stat gets `_last_10`, `_baseline`, `_season`, `_change` (last 10 minus earlier), `_z`, `_changed` and `_games` (the window's per-game values, oldest first, for the sparkline). TS% averages come from each window's totals; its swing and sparkline use per-game TS%.
 
-**Noise test.** `_z` is the change over its standard error, from the per-game values in both windows: `change / sqrt(var_last10 / n_last10 + var_baseline / n_baseline)` (Welch's statistic). `_changed` is `|z| >= trend_noise_z`. `trend_direction` is that test on MVP game score (up, down, otherwise steady), so the tag and the per-stat arrows never disagree. `trend_rank` ranks the MVP game score change league-wide among qualified players (1 = biggest riser).
+**Noise test.** `_z` is the change over its standard error, from the per-game values in both windows: `change / sqrt(var_last10 / n_last10 + var_baseline / n_baseline)` (Welch's statistic). `_changed` is `|z| >= trend_noise_z`. `trend_direction` is that test on MVP game score (up, down, otherwise steady), so the tag and the per-stat arrows never disagree. `trend_rank` ranks the MVP game score change league-wide among qualified players (1 = biggest riser). `last_10_rank` is separate: it ranks the last 10's average MVP game score itself, so it needs a full window and the minutes but no earlier games.
 
 The API folds the wide columns into a `stats` list (`trend_from_row` in `queries/players.py`), MVP game score first. The frontend picks tiles and the team-list stat in `lib/player-trends.ts`.
 
@@ -47,7 +48,7 @@ The API folds the wide columns into a `stats` list (`trend_from_row` in `queries
 - The baseline is the games **before** the last 10, capped at 20, and **never last season** ([0007](../decisions/0007-trends-against-earlier-games.md), [0008](../decisions/0008-trend-baseline-and-noise.md), [0001](../decisions/0001-single-season.md)).
 - Only a `changed` stat gets an arrow or a colour; everything else reads "steady".
 - `trend_direction` and `trend_rank` are set exactly when `is_qualified` (singular test `assert_player_trends_label_only_when_qualified`); the dbt unit test `player_trends_change_must_beat_game_to_game_swings` pins the noise test and the baseline cap.
-- The routes serve qualified players only; an unqualified row never reaches the UI.
+- The trend routes serve qualified players only. `GET /api/v1/players` carries every player's last-10 averages, qualified or not; its `trend_direction` is null until they qualify.
 - MVP game score here has no availability multiplier: missed games mean nothing over 10 games.
 
 ## Gotchas

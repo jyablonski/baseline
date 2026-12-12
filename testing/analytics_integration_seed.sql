@@ -1,6 +1,6 @@
 -- Seeded gold mart rows for API/MCP integration tests (no dbt required).
 
-TRUNCATE gold.fct_player_trends, gold.fct_team_stat_splits, gold.fct_game_flow, gold.fct_transaction_participants, gold.fct_transactions, gold.fct_game_upsets, gold.fct_game_injuries, gold.fct_player_injuries, gold.fct_daily_highlights, gold.fct_prediction_results, gold.fct_prediction_scorecard, gold.fct_game_odds, gold.fct_game_predictions,
+TRUNCATE gold.fct_player_trends, gold.fct_team_rating_trends, gold.fct_team_stat_splits, gold.fct_game_flow, gold.fct_transaction_participants, gold.fct_transactions, gold.fct_game_upsets, gold.fct_game_injuries, gold.fct_player_injuries, gold.fct_daily_highlights, gold.fct_prediction_results, gold.fct_prediction_scorecard, gold.fct_game_odds, gold.fct_game_predictions,
          gold.fct_standings, gold.fct_player_mvp_scores, gold.fct_player_season_stats, gold.fct_player_game_logs,
          gold.fct_team_game_results, gold.fct_games_schedule, gold.dim_players, gold.dim_teams
          RESTART IDENTITY CASCADE;
@@ -348,6 +348,7 @@ INSERT INTO gold.fct_player_trends (
 -- Curry's noise test and sparklines: MVP game score and points beat his swings,
 -- rebounds do not.
 UPDATE gold.fct_player_trends SET
+    last_10_rank = 1,
     mvp_game_score_z = 2.84, mvp_game_score_changed = TRUE,
     mvp_game_score_games = '{24.1,30.2,22.0,31.5,27.4,33.0,25.8,29.9,26.6,30.5}',
     points_z = 2.31, points_changed = TRUE,
@@ -356,6 +357,17 @@ UPDATE gold.fct_player_trends SET
     true_shooting_pct_games = '{0.61,0.66,NULL,0.70,0.62,0.68,0.64,0.65,0.63,0.66}'
 WHERE player_id = '00000000-0000-4000-8000-000000000101';
 
+
+-- GSW qualifies and changed; LAC has too few earlier games.
+INSERT INTO gold.fct_team_rating_trends (
+    team_id, season, last_10_games, baseline_games,
+    offensive_rating_baseline, offensive_rating_change, offensive_rating_z, offensive_rating_changed,
+    defensive_rating_baseline, defensive_rating_change, defensive_rating_z, defensive_rating_changed,
+    net_rating_baseline, net_rating_change, net_rating_z, net_rating_changed,
+    is_qualified, has_changed
+) VALUES
+    ('7bf8726a-a852-452d-b81f-14839127c5fb', '2024-25', 10, 12, 118.2, -10.1, -2.4, TRUE, 110.4, 2.1, 0.5, FALSE, 7.8, -12.2, -2.1, TRUE, TRUE, TRUE),
+    ('a79dabb2-26c5-443c-bbb4-cabdd8db5958', '2024-25', 10, 3, 109.0, 1.0, 0.2, FALSE, 111.0, 0.5, 0.1, FALSE, -2.0, 0.5, 0.1, FALSE, FALSE, FALSE);
 
 -- GSW and LAC splits; GSW also has last_10 with null possession stats, as if
 -- those games predate the rebound split.

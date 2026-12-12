@@ -126,11 +126,14 @@ export function rankFill(rank: number | null, count: number) {
 
 export type RankTone = "good" | "middle" | "bad" | "neutral";
 
+/** A rating change smaller than this, in points per 100 possessions, reads as no change. */
+export const STEADY_RATING_POINTS = 2;
+
 /**
  * The last 10 games against the season so far, for the Overview tiles. The
- * cutoffs are plain judgement (per-game team ratings that would allow a noise
- * test like the player trends' are not stored): 2 points of rating per 100
- * possessions, 1 possession of pace. Pace has no better direction, so it reads
+ * cutoffs are plain judgement, not the noise test the /teams plot uses
+ * (docs/decisions/0014): 2 points of rating per 100 possessions, 1 possession of
+ * pace. Pace has no better direction, so it reads
  * faster or slower rather than better or worse.
  */
 export function lastTenChange(
@@ -144,7 +147,7 @@ export function lastTenChange(
   const before = season[stat.key];
   if (now == null || before == null) return null;
   const change = now - before;
-  const cutoff = stat.neutral ? 1 : 2;
+  const cutoff = stat.neutral ? 1 : STEADY_RATING_POINTS;
   if (Math.abs(change) < cutoff) return { value: now, change, tone: "steady", word: "steady" };
   if (stat.neutral) {
     return { value: now, change, tone: "steady", word: change > 0 ? "faster" : "slower" };

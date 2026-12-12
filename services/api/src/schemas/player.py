@@ -21,6 +21,18 @@ class PlayerSummary(BaseModel):
     mvp_season: str | None = None
     mvp_score: float | None = None
     mvp_rank: int | None = None
+    # The newest 10 Regular Season games played (fct_player_trends), only on the
+    # directory list; all of them before 10. last_10_rank needs a full 10 at 15
+    # minutes a game, trend_direction (up, down, steady) 5 games before them too.
+    # The MVP game score average carries no availability penalty.
+    last_10_games: int | None = None
+    last_10_end_date: date | None = None
+    last_10_mvp_game_score: float | None = None
+    last_10_ppg: float | None = None
+    last_10_rpg: float | None = None
+    last_10_apg: float | None = None
+    last_10_rank: int | None = None
+    trend_direction: str | None = None
 
 
 class PlayerValue(BaseModel):

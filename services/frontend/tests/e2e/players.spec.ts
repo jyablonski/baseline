@@ -45,6 +45,20 @@ test("players directory can compare two selected names", async ({ page }) => {
   await expect(page.getByRole("link", { name: "Stephen Curry" })).toBeVisible();
 });
 
+test("players directory switches to the last 10 games", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("/players");
+  const kawhi = page.getByRole("row").filter({ hasText: "Kawhi Leonard" });
+  await expect(kawhi).toContainText("21.4");
+  const ranked = waitForApiCall(page, "sort=last_10&limit=10");
+  await page.getByRole("button", { name: "Last 10" }).click();
+  await ranked;
+  await expect(page.getByRole("columnheader", { name: "Last game" })).toBeVisible();
+  await expect(kawhi).toContainText("27.3");
+  await expect(kawhi).toContainText("Feb 8");
+  await expect(kawhi.getByRole("img", { name: "Trending up" })).toBeVisible();
+});
+
 test("players directory empty warehouse", async ({ page }) => {
   await mockApi(page, { empty: true });
   await page.goto("/players");

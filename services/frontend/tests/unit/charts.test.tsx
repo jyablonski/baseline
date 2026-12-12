@@ -20,6 +20,7 @@ import {
   TeamRatingsScatter,
 } from "@/components/charts/team-ratings-scatter";
 import { WinLossDonut } from "@/components/charts/win-loss-donut";
+import type { TeamSummary } from "@/lib/types";
 
 const TEAM_A = "00000000-0000-4000-8000-000000000201";
 const TEAM_B = "00000000-0000-4000-8000-000000000202";
@@ -27,6 +28,132 @@ const TEAM_BOS = "7927412c-868d-4650-b329-bdc07b20358c";
 const TEAM_PHX = "811b221e-1e3e-4c60-ae9e-837b1572d757";
 
 describe("charts", () => {
+  it("switches the ratings plot to each team's last 10 games", () => {
+    render(
+      <TeamRatingsScatter
+        teams={[
+          {
+            team_id: TEAM_BOS,
+            abbreviation: "BOS",
+            team_name: "Boston Celtics",
+            conference: "East",
+            division: "Atlantic",
+            wins: 14,
+            losses: 8,
+            offensive_rating: 116.4,
+            defensive_rating: 109.2,
+            net_rating: 7.2,
+            last_10_wins: 4,
+            last_10_losses: 6,
+            last_10_offensive_rating: 108.1,
+            last_10_defensive_rating: 112.5,
+            last_10_net_rating: -4.4,
+          },
+        ]}
+      />
+    );
+    const games = screen.getByRole("group", { name: "Games" });
+    expect(within(games).getByRole("button", { name: "Season" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    expect(screen.getByText("League avg 116.4")).toBeInTheDocument();
+    const ticks = () =>
+      [...document.querySelectorAll(".recharts-cartesian-axis-tick")].map((t) => t.textContent);
+    const seasonTicks = ticks();
+
+    fireEvent.click(within(games).getByRole("button", { name: "Last 10" }));
+    expect(screen.getByText(/each team's last 10/)).toBeInTheDocument();
+    expect(screen.getByText("League avg 108.1")).toBeInTheDocument();
+    // The scale holds still, so only the teams move.
+    expect(seasonTicks.length).toBeGreaterThan(0);
+    expect(ticks()).toEqual(seasonTicks);
+  });
+
+  it("marks teams past their usual swings and draws only the highlighted one's line", () => {
+    const team = (team_id: string, name: string, moved: Partial<TeamSummary>): TeamSummary => ({
+      team_id,
+      abbreviation: name.slice(0, 3).toUpperCase(),
+      team_name: name,
+      conference: "East",
+      division: "Atlantic",
+      wins: 14,
+      losses: 10,
+      offensive_rating: 112,
+      defensive_rating: 110,
+      net_rating: 2,
+      last_10_offensive_rating: 118,
+      last_10_defensive_rating: 106,
+      last_10_net_rating: 12,
+      earlier_games: 14,
+      earlier_offensive_rating: 108,
+      earlier_defensive_rating: 113,
+      earlier_net_rating: -5,
+      ratings_changed: true,
+      ...moved,
+    });
+    const { container } = render(
+      <TeamRatingsScatter
+        teams={[
+          team("up", "Riser", {}),
+          team("flat", "Steady", { ratings_changed: false }),
+          team("new", "Newcomer", { earlier_games: null, ratings_changed: null }),
+        ]}
+      />
+    );
+    const tones = (name: string) =>
+      [...container.querySelectorAll(`[data-${name}]`)].map((el) =>
+        el.getAttribute(`data-${name}`)
+      );
+    expect(tones("mark")).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Last 10" }));
+    expect(tones("mark")).toEqual(["better"]);
+    expect(screen.getByText("▲ better net")).toBeInTheDocument();
+    expect(tones("tail")).toEqual([]);
+
+    // Any team's line can be inspected, in gray when the move is within usual swings.
+    const picker = screen.getByRole("combobox", { name: "Highlight" });
+    fireEvent.change(picker, { target: { value: "flat" } });
+    expect(tones("tail")).toEqual(["steady"]);
+    expect(tones("mark")).toEqual(["better"]);
+  });
+
+  it("sets the last 10 against earlier games in the tooltip", () => {
+    render(
+      <RatingsTooltip
+        active
+        payload={[
+          {
+            payload: {
+              team_id: TEAM_BOS,
+              abbreviation: "BOS",
+              team_name: "Boston Celtics",
+              offensive_rating: 108.1,
+              defensive_rating: 112.5,
+              net_rating: -4.4,
+              ranks: { offense: 21, defense: 12, net: 23 },
+              move: {
+                games: 14,
+                from: { offensive_rating: 119.8, defensive_rating: 113.5 },
+                offense: -11.7,
+                defense: -1,
+                net: -10.7,
+                changed: true,
+                tone: "worse",
+              },
+            },
+          },
+        ]}
+      />
+    );
+    expect(screen.getByText("vs 14 earlier")).toBeInTheDocument();
+    expect(screen.getByText("Offense").closest("tr")).toHaveTextContent("108.121st11.7 worse");
+    // Fewer points allowed is the better defense.
+    expect(screen.getByText("Defense").closest("tr")).toHaveTextContent("112.512th1.0 better");
+    expect(screen.getByText("Net").closest("tr")).toHaveTextContent("Net−4.423rd10.7 worse");
+    expect(screen.getByText(/Moved more than its usual/)).toBeInTheDocument();
+  });
+
   it("shows empty states", () => {
     render(<SeasonLineChart data={[]} />);
     expect(screen.getByText("No season averages")).toBeInTheDocument();
@@ -173,8 +300,9 @@ describe("charts", () => {
             team_name: "Boston Celtics",
             conference: "East",
             division: "Atlantic",
-            pts_scored_avg: 116.4,
-            pts_allowed_avg: 109.2,
+            offensive_rating: 116.4,
+            defensive_rating: 109.2,
+            net_rating: 7.2,
           },
         ]}
       />
@@ -197,8 +325,9 @@ describe("charts", () => {
             team_id: TEAM_PHX,
             abbreviation: "PHX",
             team_name: "Phoenix Suns",
-            pts_scored_avg: 112.6,
-            pts_allowed_avg: 111.1,
+            offensive_rating: 112.6,
+            defensive_rating: 111.1,
+            net_rating: 1.5,
           }}
         />
       </svg>
@@ -227,8 +356,9 @@ describe("charts", () => {
             team_id: TEAM_PHX,
             abbreviation: "PHX",
             team_name: "Phoenix Suns",
-            pts_scored_avg: 112.6,
-            pts_allowed_avg: 111.1,
+            offensive_rating: 112.6,
+            defensive_rating: 111.1,
+            net_rating: 1.5,
             highlighted: true,
           }}
         />
@@ -239,8 +369,9 @@ describe("charts", () => {
             team_id: TEAM_BOS,
             abbreviation: "BOS",
             team_name: "Boston Celtics",
-            pts_scored_avg: 116.4,
-            pts_allowed_avg: 109.2,
+            offensive_rating: 116.4,
+            defensive_rating: 109.2,
+            net_rating: 7.2,
             dimmed: true,
           }}
         />
@@ -253,7 +384,6 @@ describe("charts", () => {
     expect(within(picker).getByRole("option", { name: "Boston Celtics" })).toBeInTheDocument();
     fireEvent.change(picker, { target: { value: TEAM_BOS } });
     expect(picker).toHaveValue(TEAM_BOS);
-    expect(screen.queryByText(/Last 15|previous season/i)).not.toBeInTheDocument();
     render(
       <RatingsTooltip
         active
@@ -263,8 +393,9 @@ describe("charts", () => {
               team_id: TEAM_PHX,
               abbreviation: "PHX",
               team_name: "Phoenix Suns",
-              pts_scored_avg: 112.6,
-              pts_allowed_avg: 116.1,
+              offensive_rating: 112.6,
+              defensive_rating: 116.1,
+              net_rating: -3.5,
               wins: 34,
               losses: 48,
               ranks: { offense: 21, defense: 21, net: 23 },

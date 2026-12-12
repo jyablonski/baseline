@@ -33,6 +33,18 @@ export type PlayerSummary = {
   mvp_season?: string | null;
   mvp_score?: number | null;
   mvp_rank?: number | null;
+  /** The newest 10 Regular Season games played (fewer before 10); only on the directory list. */
+  last_10_games?: number | null;
+  last_10_end_date?: string | null;
+  /** Average MVP game score, with no availability penalty, so not an MVP score. */
+  last_10_mvp_game_score?: number | null;
+  last_10_ppg?: number | null;
+  last_10_rpg?: number | null;
+  last_10_apg?: number | null;
+  /** Null without a full 10 games at 15 minutes a game. */
+  last_10_rank?: number | null;
+  /** Null until the player also has 5 games before those 10. */
+  trend_direction?: PlayerTrend["trend_direction"] | null;
 };
 
 /** One player on the MVP score vs salary plot. */
@@ -51,7 +63,8 @@ export type PlayerValue = {
   salary_season?: string | null;
 };
 
-export type PlayerSort = "mvp" | "name";
+/** last_10 ranks by the last 10 games' average MVP game score. */
+export type PlayerSort = "mvp" | "name" | "last_10";
 
 export type PlayerDetail = PlayerSummary & {
   first_name: string;
@@ -221,8 +234,23 @@ export type TeamSummary = {
   conference_rank?: number | null;
   division_rank?: number | null;
   record_source?: "official" | "games" | null;
-  pts_scored_avg?: number | null;
-  pts_allowed_avg?: number | null;
+  /** Points per 100 possessions, on the team list only; null before any game with the rebound split. */
+  offensive_rating?: number | null;
+  defensive_rating?: number | null;
+  net_rating?: number | null;
+  /** The newest 10 Regular Season games (all of them before 10); null before the first. */
+  last_10_wins?: number | null;
+  last_10_losses?: number | null;
+  last_10_offensive_rating?: number | null;
+  last_10_defensive_rating?: number | null;
+  last_10_net_rating?: number | null;
+  /** The up to 20 games before those 10; null until there are at least 5. */
+  earlier_games?: number | null;
+  earlier_offensive_rating?: number | null;
+  earlier_defensive_rating?: number | null;
+  earlier_net_rating?: number | null;
+  /** Offense, defense or net moved past the team's usual game-to-game swings. */
+  ratings_changed?: boolean | null;
 };
 
 export type StandingSummary = {

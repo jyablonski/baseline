@@ -1,12 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import {
   CartesianGrid,
   ResponsiveContainer,
   Scatter,
   ScatterChart,
   Tooltip,
+  useChartHeight,
+  useChartWidth,
   usePlotArea,
   useXAxisScale,
   useYAxisScale,
@@ -15,18 +17,22 @@ import {
 } from "recharts";
 
 import { formatOrdinal, formatRecord, formatStat } from "@/lib/format";
+import { GAMES_WINDOWS, type GamesWindow } from "@/lib/games-window";
 import { teamHref } from "@/lib/nav";
 import {
+  hasLastTenView,
   leagueRatingAverages,
   netLines,
-  netRating,
   paddedDomain,
+  ratingMoves,
   ratingRanks,
   teamRatingPoints,
+  type RatingMove,
   type RatingRanks,
   type TeamRatingPoint,
 } from "@/lib/team-ratings";
 import { teamLogoUrl } from "@/lib/team-logo";
+import { placeBesideLine } from "@/lib/tooltip-placement";
 import type { TeamSummary } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -36,6 +42,25 @@ const INK_3 = "#8C8577";
 const RULE = "#D8D3C6";
 const PAPER = "#FBFAF5";
 const GOOD = "#2D5A27";
+
+const MOVE_STROKE: Record<RatingMove["tone"], string> = {
+  better: "stroke-primary",
+  worse: "stroke-destructive",
+  steady: "stroke-ink-3",
+};
+
+const MOVE_FILL: Record<RatingMove["tone"], string> = {
+  better: "fill-primary",
+  worse: "fill-destructive",
+  steady: "fill-ink-3",
+};
+
+/** Beside a logo's top right: an arrow for which way net went, a dot when it barely did. */
+const MOVE_MARK: Record<RatingMove["tone"], string> = {
+  better: "M 0 -4.5 L 5 4 L -5 4 Z",
+  worse: "M 0 4.5 L 5 -4 L -5 -4 Z",
+  steady: "M -3.5 0 A 3.5 3.5 0 1 0 3.5 0 A 3.5 3.5 0 1 0 -3.5 0 Z",
+};
 
 const tickStyle = { fill: INK_2, fontSize: 12 };
 
@@ -51,6 +76,8 @@ const MARKER_SIZE = 40;
 /** A plotted team, with what the marker and the tooltip need beyond the two ratings. */
 export type RatingDatum = TeamRatingPoint & {
   ranks?: RatingRanks;
+  /** The last 10 against earlier games, set only in the last-10 view. */
+  move?: RatingMove;
   highlighted?: boolean;
   /** Another team is highlighted, so this one steps back. */
   dimmed?: boolean;
@@ -94,6 +121,18 @@ export function TeamLogoMarker({
             {payload.abbreviation}
           </text>
         )}
+        {payload.move?.changed ? (
+          <path
+            d={MOVE_MARK[payload.move.tone]}
+            transform={`translate(${cx + MARKER_SIZE / 2} ${cy - MARKER_SIZE / 2 + 4})`}
+            data-mark={payload.move.tone}
+            className={MOVE_FILL[payload.move.tone]}
+            stroke={PAPER}
+            strokeWidth={3}
+            paintOrder="stroke"
+            aria-hidden="true"
+          />
+        ) : null}
       </a>
     </g>
   );
@@ -103,6 +142,12 @@ function formatNet(value: number) {
   const rounded = Math.round(value * 10) / 10;
   if (rounded === 0) return "0.0";
   return `${rounded > 0 ? "+" : "−"}${Math.abs(rounded).toFixed(1)}`;
+}
+
+/** "3.4 better": spelled out, because a lower defensive rating is the better one. */
+function formatMove(value: number, lowerIsBetter = false) {
+  if (value === 0) return "same";
+  return `${Math.abs(value).toFixed(1)} ${value > 0 !== lowerIsBetter ? "better" : "worse"}`;
 }
 
 export function RatingsTooltip({
@@ -115,14 +160,26 @@ export function RatingsTooltip({
   if (!active || !payload?.length) return null;
   const point = payload[0]?.payload;
   if (!point) return null;
-  const net = netRating(point);
+  const net = point.net_rating;
+  const move = point.move;
   const record =
     point.wins != null && point.losses != null ? formatRecord(point.wins, point.losses) : null;
-  const row = (label: string, value: string, rank: number | undefined, tone?: string) => (
+  const row = (
+    label: string,
+    value: string,
+    rank: number | undefined,
+    change: string | undefined,
+    tone?: string
+  ) => (
     <tr>
       <td className="py-0.5 pr-6 text-ink-2">{label}</td>
       <td className={cn("tabular py-0.5 text-right font-semibold", tone)}>{value}</td>
-      <td className="tabular py-0.5 pl-4 text-right text-ink-2">{formatOrdinal(rank)}</td>
+      <td className="tabular py-0.5 pl-4 text-right text-ink-2">
+        {rank == null ? null : formatOrdinal(rank)}
+      </td>
+      {change == null ? null : (
+        <td className="tabular py-0.5 pl-4 text-right whitespace-nowrap">{change}</td>
+      )}
     </tr>
   );
   return (
@@ -132,19 +189,53 @@ export function RatingsTooltip({
         {record ? <span className="tabular text-ink-2">{record}</span> : null}
       </p>
       <table className="mt-2 w-full">
+        {move ? (
+          <thead>
+            <tr className="text-ink-2">
+              <td />
+              <th scope="col" className="text-right font-normal">
+                Last 10
+              </th>
+              <th scope="col" className="pl-4 text-right font-normal">
+                Rank
+              </th>
+              <th scope="col" className="pl-4 text-right font-normal whitespace-nowrap">
+                vs {move.games} earlier
+              </th>
+            </tr>
+          </thead>
+        ) : null}
         <tbody>
-          {row("Offense", formatStat(point.pts_scored_avg), point.ranks?.offense)}
-          {row("Defense", formatStat(point.pts_allowed_avg), point.ranks?.defense)}
+          {row(
+            "Offense",
+            formatStat(point.offensive_rating),
+            point.ranks?.offense,
+            move && formatMove(move.offense)
+          )}
+          {row(
+            "Defense",
+            formatStat(point.defensive_rating),
+            point.ranks?.defense,
+            move && formatMove(move.defense, true)
+          )}
         </tbody>
         <tbody className="border-t border-rule">
           {row(
             "Net",
             formatNet(net),
             point.ranks?.net,
+            move && formatMove(move.net),
             net > 0 ? "text-primary" : net < 0 ? "text-destructive" : undefined
           )}
         </tbody>
       </table>
+      {move ? (
+        <p className="mt-2 text-ink-2">
+          {move.changed
+            ? "Moved more than its usual game-to-game swings"
+            : "Within its usual game-to-game swings"}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -246,6 +337,135 @@ function RatingGuides({
   );
 }
 
+/**
+ * A line to the hovered and highlighted teams' logos from where they were in
+ * their earlier games. Cut off at the plot's edge rather than widening the axes.
+ */
+function RatingTails({ data, hovered }: { data: RatingDatum[]; hovered: string | null }) {
+  const plot = usePlotArea();
+  const xScale = useXAxisScale();
+  const yScale = useYAxisScale();
+  if (plot == null || xScale == null || yScale == null) return null;
+  return (
+    <svg
+      x={plot.x}
+      y={plot.y}
+      width={plot.width}
+      height={plot.height}
+      viewBox={`${plot.x} ${plot.y} ${plot.width} ${plot.height}`}
+      overflow="hidden"
+      pointerEvents="none"
+      aria-hidden="true"
+    >
+      {data.map((point) => {
+        const { move } = point;
+        if (move == null || !(point.highlighted || point.team_id === hovered)) return null;
+        const x1 = xScale(move.from.offensive_rating);
+        const y1 = yScale(move.from.defensive_rating);
+        const x2 = xScale(point.offensive_rating);
+        const y2 = yScale(point.defensive_rating);
+        if (x1 == null || y1 == null || x2 == null || y2 == null) return null;
+        // Stops at the logo's edge, since logos are see-through in places.
+        const length = Math.hypot(x2 - x1, y2 - y1);
+        const visible = length - MARKER_SIZE / 2;
+        if (visible <= 0) return null;
+        return (
+          <g key={point.team_id} data-tail={move.tone} className={MOVE_STROKE[move.tone]}>
+            <line
+              x1={x1}
+              y1={y1}
+              x2={x1 + ((x2 - x1) * visible) / length}
+              y2={y1 + ((y2 - y1) * visible) / length}
+              strokeWidth={2}
+            />
+            <circle cx={x1} cy={y1} r={3.5} fill={PAPER} strokeWidth={2} />
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+/**
+ * The chart's tooltip, set where it leaves the hovered team's line in view. A team
+ * without a line keeps the default spot.
+ */
+function PlacedTooltip({ data, hovered }: { data: RatingDatum[]; hovered: string | null }) {
+  const width = useChartWidth();
+  const height = useChartHeight();
+  const xScale = useXAxisScale();
+  const yScale = useYAxisScale();
+  const [size, setSize] = useState({ width: 345, height: 210 });
+  const measure = useCallback((node: HTMLDivElement | null) => {
+    if (node == null) return;
+    const next = { width: node.offsetWidth, height: node.offsetHeight };
+    if (next.width === 0) return;
+    setSize((current) =>
+      current.width === next.width && current.height === next.height ? current : next
+    );
+  }, []);
+
+  const point = data.find((datum) => datum.team_id === hovered);
+  let position: { x: number; y: number } | undefined;
+  if (point?.move && width != null && height != null && xScale && yScale) {
+    const x = xScale(point.offensive_rating);
+    const y = yScale(point.defensive_rating);
+    const fromX = xScale(point.move.from.offensive_rating);
+    const fromY = yScale(point.move.from.defensive_rating);
+    if (x != null && y != null && fromX != null && fromY != null) {
+      position = placeBesideLine({
+        marker: { x, y },
+        lineStart: { x: fromX, y: fromY },
+        tooltip: size,
+        chart: { width, height },
+        gap: MARKER_SIZE / 2 + 6,
+      });
+    }
+  }
+  return (
+    <Tooltip
+      content={({ active, payload }) => (
+        // Keyed so each team's tooltip is measured when it opens.
+        <div key={hovered} ref={measure}>
+          <RatingsTooltip active={active} payload={payload} />
+        </div>
+      )}
+      position={position}
+      cursor={false}
+      isAnimationActive={false}
+      animationDuration={0}
+    />
+  );
+}
+
+/** What the marks on the logos mean, under the last-10 view. */
+function MoveKey({ moves }: { moves: Map<string, RatingMove> }) {
+  if (moves.size === 0) return null;
+  const tones = new Set([...moves.values()].filter((move) => move.changed).map((m) => m.tone));
+  if (tones.size === 0) return <>No team has moved more than its usual swings. </>;
+  return (
+    <>
+      Moved past usual swings since earlier games:{" "}
+      {[
+        tones.has("better") ? (
+          <span key="better" className="text-primary">
+            ▲ better net
+          </span>
+        ) : null,
+        tones.has("worse") ? (
+          <span key="worse" className="text-destructive">
+            ▼ worse net
+          </span>
+        ) : null,
+        tones.has("steady") ? <span key="steady">● similar net</span> : null,
+      ]
+        .filter((item) => item != null)
+        .flatMap((item, index) => (index === 0 ? [item] : [" ", item]))}
+      .{" "}
+    </>
+  );
+}
+
 /** Whole numbers outside the padded range, so the axis ends on a tick. */
 function roundedDomain(values: number[]): [number, number] {
   const [min, max] = paddedDomain(values);
@@ -254,14 +474,22 @@ function roundedDomain(values: number[]): [number, number] {
 
 export function TeamRatingsScatter({ teams }: { teams: TeamSummary[] }) {
   const [highlight, setHighlight] = useState("");
-  const points = teamRatingPoints(teams);
+  const [selected, setSelected] = useState<GamesWindow>("season");
+  const [hovered, setHovered] = useState<string | null>(null);
+  const seasonPoints = teamRatingPoints(teams);
+  const lastTenPoints = teamRatingPoints(teams, "last_10");
+  const hasLastTen = hasLastTenView(teams, lastTenPoints);
+  const view = hasLastTen ? selected : "season";
+  const points = view === "season" ? seasonPoints : lastTenPoints;
   const averages = leagueRatingAverages(points);
   if (points.length === 0 || averages == null) return null;
 
   const ranks = ratingRanks(points);
+  const moves = ratingMoves(teams, lastTenPoints);
   const data: RatingDatum[] = points.map((point) => ({
     ...point,
     ranks: ranks.get(point.team_id),
+    move: view === "last_10" ? moves.get(point.team_id) : undefined,
     // The select hands back a string whatever type the id arrived as.
     highlighted: String(point.team_id) === highlight,
     dimmed: Boolean(highlight) && String(point.team_id) !== highlight,
@@ -270,8 +498,11 @@ export function TeamRatingsScatter({ teams }: { teams: TeamSummary[] }) {
   data.sort((left, right) => Number(left.highlighted) - Number(right.highlighted));
   const options = [...points].sort((left, right) => left.team_name.localeCompare(right.team_name));
 
-  const xDomain = roundedDomain(points.map((point) => point.pts_scored_avg));
-  const yDomain = roundedDomain(points.map((point) => point.pts_allowed_avg));
+  // One set of axes for both views, so a logo that moves on the switch is a team
+  // that changed and not the scale.
+  const plotted = hasLastTen ? [...seasonPoints, ...lastTenPoints] : seasonPoints;
+  const xDomain = roundedDomain(plotted.map((point) => point.offensive_rating));
+  const yDomain = roundedDomain(plotted.map((point) => point.defensive_rating));
 
   return (
     <section className="w-full" aria-labelledby="team-ratings-heading">
@@ -280,23 +511,43 @@ export function TeamRatingsScatter({ teams }: { teams: TeamSummary[] }) {
           <h2 id="team-ratings-heading" className="type-module">
             Offense vs defense
           </h2>
-          <p className="mt-1 text-sm text-ink-2">Points scored and allowed per game</p>
+          <p className="mt-1 text-sm text-ink-2">
+            Points scored and allowed per 100 possessions
+            {view === "last_10" ? ", each team's last 10" : null}
+          </p>
         </div>
-        <label className="flex items-center gap-2 text-sm text-ink-3">
-          Highlight
-          <select
-            className={cn("field", highlight && "field-query")}
-            value={highlight}
-            onChange={(event) => setHighlight(event.target.value)}
-          >
-            <option value="">No team</option>
-            {options.map((point) => (
-              <option key={point.team_id} value={point.team_id}>
-                {point.team_name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-2 text-sm text-ink-3">
+            Highlight
+            <select
+              className={cn("field", highlight && "field-query")}
+              value={highlight}
+              onChange={(event) => setHighlight(event.target.value)}
+            >
+              <option value="">No team</option>
+              {options.map((point) => (
+                <option key={point.team_id} value={point.team_id}>
+                  {point.team_name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {hasLastTen ? (
+            <div className="flex border border-input" role="group" aria-label="Games">
+              {GAMES_WINDOWS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={option.value === view}
+                  onClick={() => setSelected(option.value)}
+                  className={cn("seg-btn normal-case", option.value === view && "seg-btn-active")}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
       </div>
 
       <p className="mt-3 text-sm font-semibold text-primary">Better ↑</p>
@@ -306,7 +557,7 @@ export function TeamRatingsScatter({ teams }: { teams: TeamSummary[] }) {
             <CartesianGrid stroke={RULE} strokeOpacity={0.6} />
             <XAxis
               type="number"
-              dataKey="pts_scored_avg"
+              dataKey="offensive_rating"
               name="Offense"
               domain={xDomain}
               tick={tickStyle}
@@ -317,7 +568,7 @@ export function TeamRatingsScatter({ teams }: { teams: TeamSummary[] }) {
             />
             <YAxis
               type="number"
-              dataKey="pts_allowed_avg"
+              dataKey="defensive_rating"
               name="Defense"
               domain={yDomain}
               reversed
@@ -329,17 +580,13 @@ export function TeamRatingsScatter({ teams }: { teams: TeamSummary[] }) {
               width={44}
             />
             <RatingGuides
-              avgScored={averages.pts_scored_avg}
-              avgAllowed={averages.pts_allowed_avg}
+              avgScored={averages.offensive_rating}
+              avgAllowed={averages.defensive_rating}
               xDomain={xDomain}
               yDomain={yDomain}
             />
-            <Tooltip
-              content={<RatingsTooltip />}
-              cursor={false}
-              isAnimationActive={false}
-              animationDuration={0}
-            />
+            {view === "last_10" ? <RatingTails data={data} hovered={hovered} /> : null}
+            <PlacedTooltip data={data} hovered={hovered} />
             <Scatter
               data={data}
               shape={renderTeamLogo}
@@ -348,12 +595,17 @@ export function TeamRatingsScatter({ teams }: { teams: TeamSummary[] }) {
               stroke="none"
               legendType="none"
               isAnimationActive={false}
+              onMouseEnter={(point: { payload?: RatingDatum }) =>
+                setHovered(point.payload?.team_id ?? null)
+              }
+              onMouseLeave={() => setHovered(null)}
             />
           </ScatterChart>
         </ResponsiveContainer>
       </div>
       <p className="text-right text-sm font-semibold text-primary">Better →</p>
       <p className="mt-2 text-right text-sm text-ink-2">
+        {view === "last_10" ? <MoveKey moves={moves} /> : null}
         Dashed lines: net rating. Hover or tap a team.
       </p>
     </section>

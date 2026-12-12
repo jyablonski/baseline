@@ -34,6 +34,7 @@ COMPARE_ORDER_EXPR = {
 PLAYER_SORT_ORDERS = {
     "name": ["dim_players.full_name"],
     "mvp": ["regular_season_mvp.mvp_rank NULLS LAST", "dim_players.full_name"],
+    "last_10": ["fct_player_trends.last_10_rank NULLS LAST", "dim_players.full_name"],
 }
 
 # One season of the Regular Season MVP ladder: :season, else the latest season
@@ -107,11 +108,22 @@ def list_players_stmt(sort: str):
         dim_players.career_apg,
         mvp_season.season AS mvp_season,
         regular_season_mvp.mvp_score,
-        regular_season_mvp.mvp_rank
+        regular_season_mvp.mvp_rank,
+        fct_player_trends.window_games AS last_10_games,
+        fct_player_trends.window_end_date AS last_10_end_date,
+        fct_player_trends.mvp_game_score_last_10 AS last_10_mvp_game_score,
+        fct_player_trends.points_last_10 AS last_10_ppg,
+        fct_player_trends.rebounds_last_10 AS last_10_rpg,
+        fct_player_trends.assists_last_10 AS last_10_apg,
+        fct_player_trends.last_10_rank,
+        fct_player_trends.trend_direction
     FROM gold.dim_players
     CROSS JOIN mvp_season
     LEFT JOIN gold.dim_teams ON dim_players.team_id = dim_teams.team_id
     LEFT JOIN regular_season_mvp ON dim_players.player_id = regular_season_mvp.player_id
+    LEFT JOIN gold.fct_player_trends
+        ON dim_players.player_id = fct_player_trends.player_id
+        AND fct_player_trends.season = mvp_season.season
     WHERE
         (:search IS NULL OR regexp_replace(dim_players.full_name_ascii, '[^A-Za-z0-9 ]', '', 'g') ILIKE :search)
         AND (:active IS NULL OR dim_players.is_active = :active)

@@ -91,7 +91,8 @@ describe("players directory", () => {
       });
     });
     // Waiting on the season means the directory is fetched once, not once without it.
-    expect(searchPlayers).toHaveBeenCalledTimes(1);
+    const directoryCalls = searchPlayers.mock.calls.filter(([, params]) => params.limit === 10);
+    expect(directoryCalls).toHaveLength(1);
     expect(await screen.findByRole("columnheader", { name: "APG" })).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "MVP" })).toBeInTheDocument();
     expect(screen.getByText("23.6")).toBeInTheDocument();
@@ -122,5 +123,67 @@ describe("players directory", () => {
         expect.objectContaining({ sort: "name", offset: 0 })
       );
     });
+  });
+
+  it("switches to each player's last 10 games once somebody is ranked on them", async () => {
+    const player = (full_name: string, extra: object) => ({
+      player_id: full_name,
+      full_name,
+      position: "F",
+      team_abbreviation: "LAL",
+      is_active: true,
+      career_games_played: 22,
+      career_ppg: 21.3,
+      mvp_score: 23.6,
+      mvp_rank: 4,
+      ...extra,
+    });
+    searchPlayers.mockResolvedValue({
+      data: [
+        player("Hot Hand", {
+          last_10_games: 10,
+          last_10_end_date: "2026-11-11",
+          last_10_mvp_game_score: 28.1,
+          last_10_ppg: 31.2,
+          last_10_rank: 1,
+          trend_direction: "up",
+        }),
+        player("New Arrival", { last_10_games: 3, last_10_ppg: 9.5, last_10_rank: null }),
+      ],
+      meta: { total: 2, limit: 10, offset: 0 },
+    });
+    listTeams.mockResolvedValue({ data: [], meta: { total: 0, limit: 1, offset: 0 } });
+    render(
+      <Providers>
+        <PlayersPage />
+      </Providers>
+    );
+    const row = async (name: string) => (await screen.findByText(name)).closest("tr")!;
+    expect(await row("Hot Hand")).toHaveTextContent("23.6");
+    expect(screen.queryByRole("img", { name: "Trending up" })).not.toBeInTheDocument();
+
+    const games = await screen.findByRole("group", { name: "Games" });
+    fireEvent.click(within(games).getByRole("button", { name: "Last 10" }));
+    await waitFor(() => {
+      expect(searchPlayers).toHaveBeenLastCalledWith(
+        "",
+        expect.objectContaining({ sort: "last_10", limit: 10, offset: 0 })
+      );
+    });
+    expect(await screen.findByRole("columnheader", { name: "Avg MVP" })).toBeInTheDocument();
+    const hot = await row("Hot Hand");
+    expect(hot).toHaveTextContent("28.1");
+    expect(hot).toHaveTextContent("31.2");
+    expect(hot).toHaveTextContent("Nov 11");
+    expect(within(hot).getByRole("img", { name: "Trending up" })).toBeInTheDocument();
+    // Too few games to rank: the numbers still show.
+    expect(await row("New Arrival")).toHaveTextContent("—New ArrivalLALF—39.5");
+
+    // Name order keeps the last-10 numbers.
+    fireEvent.click(screen.getByRole("button", { name: "Name" }));
+    await waitFor(() => {
+      expect(searchPlayers).toHaveBeenLastCalledWith("", expect.objectContaining({ sort: "name" }));
+    });
+    expect(await screen.findByRole("columnheader", { name: "Avg MVP" })).toBeInTheDocument();
   });
 });

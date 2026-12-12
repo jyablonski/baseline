@@ -1,0 +1,219 @@
+version: 2
+
+models:
+  - name: fct_team_rating_trends
+    description: >
+      Each team's offensive, defensive and net rating over its newest
+      trend_window_games Regular Season games against the up to
+      trend_baseline_games before them, current season only, with the player
+      trends' noise test. A team qualifies with a full window and at least
+      trend_min_baseline_games earlier games, counting games with possessions.
+      The last-10 ratings themselves are the last_10 split of
+      fct_team_stat_splits. Served by REST (GET /api/v1/teams, for the offense vs
+      defense plot).
+    config:
+      meta:
+        grain: One row per team with a game played in the current Regular Season.
+    columns:
+      - name: team_id
+        description: Baseline team UUID.
+        data_tests:
+          - unique
+          - not_null
+      - name: season
+        description: NBA season label, the newest with a Regular Season Final.
+        data_tests:
+          - not_null
+      - name: last_10_games
+        description: Games with possessions in the window, at most trend_window_games.
+        data_tests:
+          - not_null
+      - name: baseline_games
+        description: Games with possessions among the up to trend_baseline_games before the window.
+        data_tests:
+          - not_null
+      - name: offensive_rating_baseline
+        description: "Points scored per 100 possessions, over the earlier games; null without any."
+      - name: offensive_rating_change
+        description: "Last 10 minus earlier games."
+      - name: offensive_rating_z
+        description: "Change over its standard error, from the per-game ratings in both windows (Welch's z); null when there is no test."
+      - name: offensive_rating_changed
+        description: "abs(offensive_rating_z) >= trend_noise_z: the change beats the team's game-to-game swings. False when z is null."
+      - name: defensive_rating_baseline
+        description: "Points allowed per 100 possessions (lower is better), over the earlier games; null without any."
+      - name: defensive_rating_change
+        description: "Last 10 minus earlier games."
+      - name: defensive_rating_z
+        description: "Change over its standard error, from the per-game ratings in both windows (Welch's z); null when there is no test."
+      - name: defensive_rating_changed
+        description: "abs(defensive_rating_z) >= trend_noise_z: the change beats the team's game-to-game swings. False when z is null."
+      - name: net_rating_baseline
+        description: "Offensive minus defensive rating, over the earlier games; null without any."
+      - name: net_rating_change
+        description: "Last 10 minus earlier games."
+      - name: net_rating_z
+        description: "Change over its standard error, from the per-game ratings in both windows (Welch's z); null when there is no test."
+      - name: net_rating_changed
+        description: "abs(net_rating_z) >= trend_noise_z: the change beats the team's game-to-game swings. False when z is null."
+      - name: is_qualified
+        description: Full window and enough earlier games to compare with.
+        data_tests:
+          - not_null
+      - name: has_changed
+        description: Qualified, and at least one of the three ratings changed.
+        data_tests:
+          - not_null
+
+unit_tests:
+  - name: team_rating_trends_change_must_beat_game_to_game_swings
+    description: >
+      Two-game windows at 100 possessions a game. Team 1's offense and defense
+      both rise by 20 with swings of 2, so each counts while net does not move:
+      has_changed still holds. Its 200-point game is outside the capped baseline.
+      Team 2's offense rises by 5 but swings by 20: no change. Team 3 has one
+      earlier game, too few to qualify.
+    model: fct_team_rating_trends
+    overrides:
+      vars:
+        trend_window_games: 2
+        trend_baseline_games: 2
+        trend_min_baseline_games: 2
+        trend_noise_z: 2.0
+    given:
+      - input: ref('int_team_game_boxes')
+        rows:
+          - {
+              team_id: "00000000-0000-4000-8000-00000000a001",
+              season: 2026-27,
+              games_ago: 1,
+              points: 131,
+              opponent_points: 131,
+              possessions: 100,
+            }
+          - {
+              team_id: "00000000-0000-4000-8000-00000000a001",
+              season: 2026-27,
+              games_ago: 2,
+              points: 129,
+              opponent_points: 129,
+              possessions: 100,
+            }
+          - {
+              team_id: "00000000-0000-4000-8000-00000000a001",
+              season: 2026-27,
+              games_ago: 3,
+              points: 111,
+              opponent_points: 111,
+              possessions: 100,
+            }
+          - {
+              team_id: "00000000-0000-4000-8000-00000000a001",
+              season: 2026-27,
+              games_ago: 4,
+              points: 109,
+              opponent_points: 109,
+              possessions: 100,
+            }
+          - {
+              team_id: "00000000-0000-4000-8000-00000000a001",
+              season: 2026-27,
+              games_ago: 5,
+              points: 200,
+              opponent_points: 100,
+              possessions: 100,
+            }
+          - {
+              team_id: "00000000-0000-4000-8000-00000000a002",
+              season: 2026-27,
+              games_ago: 1,
+              points: 125,
+              opponent_points: 110,
+              possessions: 100,
+            }
+          - {
+              team_id: "00000000-0000-4000-8000-00000000a002",
+              season: 2026-27,
+              games_ago: 2,
+              points: 105,
+              opponent_points: 110,
+              possessions: 100,
+            }
+          - {
+              team_id: "00000000-0000-4000-8000-00000000a002",
+              season: 2026-27,
+              games_ago: 3,
+              points: 120,
+              opponent_points: 110,
+              possessions: 100,
+            }
+          - {
+              team_id: "00000000-0000-4000-8000-00000000a002",
+              season: 2026-27,
+              games_ago: 4,
+              points: 100,
+              opponent_points: 110,
+              possessions: 100,
+            }
+          - {
+              team_id: "00000000-0000-4000-8000-00000000a003",
+              season: 2026-27,
+              games_ago: 1,
+              points: 131,
+              opponent_points: 110,
+              possessions: 100,
+            }
+          - {
+              team_id: "00000000-0000-4000-8000-00000000a003",
+              season: 2026-27,
+              games_ago: 2,
+              points: 129,
+              opponent_points: 110,
+              possessions: 100,
+            }
+          - {
+              team_id: "00000000-0000-4000-8000-00000000a003",
+              season: 2026-27,
+              games_ago: 3,
+              points: 100,
+              opponent_points: 110,
+              possessions: 100,
+            }
+    expect:
+      rows:
+        - {
+            team_id: "00000000-0000-4000-8000-00000000a001",
+            baseline_games: 2,
+            offensive_rating_baseline: 110.0,
+            offensive_rating_change: 20.0,
+            offensive_rating_changed: true,
+            defensive_rating_changed: true,
+            net_rating_change: 0.0,
+            net_rating_changed: false,
+            is_qualified: true,
+            has_changed: true,
+          }
+        - {
+            team_id: "00000000-0000-4000-8000-00000000a002",
+            baseline_games: 2,
+            offensive_rating_baseline: 110.0,
+            offensive_rating_change: 5.0,
+            offensive_rating_changed: false,
+            defensive_rating_changed: false,
+            net_rating_change: 5.0,
+            net_rating_changed: false,
+            is_qualified: true,
+            has_changed: false,
+          }
+        - {
+            team_id: "00000000-0000-4000-8000-00000000a003",
+            baseline_games: 1,
+            offensive_rating_baseline: 100.0,
+            offensive_rating_change: 30.0,
+            offensive_rating_changed: false,
+            defensive_rating_changed: false,
+            net_rating_change: 30.0,
+            net_rating_changed: false,
+            is_qualified: false,
+            has_changed: false,
+          }

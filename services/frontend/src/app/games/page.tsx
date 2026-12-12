@@ -165,9 +165,12 @@ function ScheduleView() {
 
   const { season, isLoading: seasonIsLoading } = useSeason();
   // Finals exist up to today; games still to finish from the Eastern date three
-  // hours ago, so a late tip stays on screen past midnight.
+  // hours ago, so a late tip stays on screen past midnight. An earlier day is
+  // asked for them only when the strip counts one whose final never arrived.
   const finalsEnabled = date <= today;
-  const openEnabled = date >= liveWindowStartDate(now);
+  const inLiveWindow = date >= liveWindowStartDate(now);
+  const dayCount = counts?.get(date);
+  const openEnabled = inLiveWindow || (dayCount != null && dayCount.total > dayCount.final);
   const finalsQuery = useQuery({
     queryKey: ["games", "day", date],
     queryFn: () => api.listGames({ game_date: date, limit: DAY_LIMIT }),
@@ -237,8 +240,16 @@ function ScheduleView() {
     router.replace(hrefWithParams(pathname, params), { scroll: false });
   };
 
+  // With no finals, only the strip's counts can tell an empty past day from one
+  // still awaiting its final.
+  const awaitingCounts =
+    !inLiveWindow &&
+    finalsData.length === 0 &&
+    (daysQuery.isPending || daysQuery.isPlaceholderData);
   const isPending =
-    (finalsEnabled && finalsQuery.isPending) || (openEnabled && openQuery.isPending);
+    (finalsEnabled && finalsQuery.isPending) ||
+    (openEnabled && openQuery.isPending) ||
+    awaitingCounts;
   const error = (finalsEnabled && finalsQuery.error) || (openEnabled && openQuery.error) || null;
   const upcoming = date >= today;
   const total = finals.length + open.length;

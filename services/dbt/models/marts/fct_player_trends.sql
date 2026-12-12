@@ -131,6 +131,13 @@ scored as (
             and player_windows.minutes_baseline >= {{ min_minutes }},
             false
         ) as is_qualified,
+        -- No earlier games needed: this ranks the window itself, not a change.
+        coalesce(
+            player_windows.window_games >= {{ window_games }}
+            and player_windows.minutes_last_10 >= {{ min_minutes }}
+            and player_windows.mvp_game_score_last_10 is not null,
+            false
+        ) as is_last_10_ranked,
         {%- for stat in game_stats.keys() %}
         case
             when player_windows.{{ stat }}_n_last_10 >= 2 and player_windows.{{ stat }}_n_baseline >= 2
@@ -179,7 +186,15 @@ select
                 partition by scored.is_qualified
                 order by scored.mvp_game_score_last_10 - scored.mvp_game_score_baseline desc
             )
-    end as trend_rank
+    end as trend_rank,
+    -- 1 = the best last 10, by average MVP game score.
+    case
+        when scored.is_last_10_ranked
+            then rank() over (
+                partition by scored.is_last_10_ranked
+                order by scored.mvp_game_score_last_10 desc
+            )
+    end as last_10_rank
 from scored
 inner join latest_teams
     on scored.player_id = latest_teams.player_id

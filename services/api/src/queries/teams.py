@@ -59,41 +59,20 @@ TEAM_BY_ABBREVIATION = text(
 
 LIST_TEAMS_COUNT = text("SELECT count(*) FROM gold.dim_teams")
 
-# Regular Season points scored/allowed per game. Gold has no possessions or
-# offensive rebounds, so this is not possession-adjusted ORtg/DRtg.
-REGULAR_SEASON_SCORING = f"""
-    SELECT
-        appearances.team_id,
-        round(avg(appearances.pts_scored)::numeric, 1) AS pts_scored_avg,
-        round(avg(appearances.pts_allowed)::numeric, 1) AS pts_allowed_avg
-    FROM (
-        SELECT
-            fct_team_game_results.home_team_id AS team_id,
-            fct_team_game_results.home_score AS pts_scored,
-            fct_team_game_results.away_score AS pts_allowed
-        FROM gold.fct_team_game_results
-        WHERE
-            fct_team_game_results.season_type = 'Regular Season'
-            AND fct_team_game_results.season = ({RESOLVED_SEASON})
-            AND fct_team_game_results.home_score IS NOT NULL
-            AND fct_team_game_results.away_score IS NOT NULL
-        UNION ALL
-        SELECT
-            fct_team_game_results.away_team_id AS team_id,
-            fct_team_game_results.away_score AS pts_scored,
-            fct_team_game_results.home_score AS pts_allowed
-        FROM gold.fct_team_game_results
-        WHERE
-            fct_team_game_results.season_type = 'Regular Season'
-            AND fct_team_game_results.season = ({RESOLVED_SEASON})
-            AND fct_team_game_results.home_score IS NOT NULL
-            AND fct_team_game_results.away_score IS NOT NULL
-    ) AS appearances
-    GROUP BY appearances.team_id
-"""
-
 LIST_TEAMS = text(
     f"""
+    WITH season_splits AS (
+        SELECT *
+        FROM gold.fct_team_stat_splits
+        WHERE fct_team_stat_splits.split = 'season'
+    ),
+
+    last_10_splits AS (
+        SELECT *
+        FROM gold.fct_team_stat_splits
+        WHERE fct_team_stat_splits.split = 'last_10'
+    )
+
     SELECT
         dim_teams.team_id,
         dim_teams.abbreviation,
@@ -106,15 +85,34 @@ LIST_TEAMS = text(
         fct_standings.losses,
         fct_standings.win_pct,
         fct_standings.record_source,
-        scoring.pts_scored_avg,
-        scoring.pts_allowed_avg
+        season_splits.offensive_rating,
+        season_splits.defensive_rating,
+        season_splits.net_rating,
+        last_10_splits.wins AS last_10_wins,
+        last_10_splits.losses AS last_10_losses,
+        last_10_splits.offensive_rating AS last_10_offensive_rating,
+        last_10_splits.defensive_rating AS last_10_defensive_rating,
+        last_10_splits.net_rating AS last_10_net_rating,
+        fct_team_rating_trends.baseline_games AS earlier_games,
+        fct_team_rating_trends.offensive_rating_baseline AS earlier_offensive_rating,
+        fct_team_rating_trends.defensive_rating_baseline AS earlier_defensive_rating,
+        fct_team_rating_trends.net_rating_baseline AS earlier_net_rating,
+        fct_team_rating_trends.has_changed AS ratings_changed
     FROM gold.dim_teams
     LEFT JOIN gold.fct_standings
         ON fct_standings.team_id = dim_teams.team_id
         AND fct_standings.season = ({RESOLVED_SEASON})
         AND fct_standings.season_type = 'Regular Season'
-    LEFT JOIN ({REGULAR_SEASON_SCORING}) AS scoring
-        ON scoring.team_id = dim_teams.team_id
+    LEFT JOIN season_splits
+        ON season_splits.team_id = dim_teams.team_id
+        AND season_splits.season = ({RESOLVED_SEASON})
+    LEFT JOIN last_10_splits
+        ON last_10_splits.team_id = dim_teams.team_id
+        AND last_10_splits.season = ({RESOLVED_SEASON})
+    LEFT JOIN gold.fct_team_rating_trends
+        ON fct_team_rating_trends.team_id = dim_teams.team_id
+        AND fct_team_rating_trends.season = ({RESOLVED_SEASON})
+        AND fct_team_rating_trends.is_qualified
     ORDER BY
         dim_teams.conference,
         dim_teams.division,

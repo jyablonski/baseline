@@ -268,6 +268,8 @@ models:
                 values: ["up", "down", "steady"]
       - name: trend_rank
         description: League rank by MVP game score change among qualified players, 1 = biggest riser; null when not qualified.
+      - name: last_10_rank
+        description: League rank by average MVP game score over the window, 1 = best, among players with a full window at trend_min_minutes per game; null otherwise. Earlier games are not needed, so it can be set while is_qualified is false.
 
 unit_tests:
   - name: player_trends_change_must_beat_game_to_game_swings
@@ -480,6 +482,7 @@ unit_tests:
             mvp_game_score_changed: true,
             points_changed: true,
             trend_direction: up,
+            last_10_rank: 1,
           }
         - {
             player_id: "00000000-0000-4000-8000-00000000c002",
@@ -490,4 +493,5 @@ unit_tests:
             mvp_game_score_changed: false,
             points_changed: false,
             trend_direction: steady,
+            last_10_rank: 2,
           }

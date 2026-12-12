@@ -24,6 +24,7 @@ from db import get_session
 from scrapers import current_season, parse_seasons
 from scrapers.broadcasts import scrape_broadcasts
 from scrapers.contracts import scrape_contracts
+from scrapers.cup_final import scrape_cup_final
 from scrapers.games import scrape_games, scrape_todays_games
 from scrapers.injuries import scrape_injuries
 from scrapers.odds import scrape_odds
@@ -238,6 +239,28 @@ def scrape_broadcasts_cmd() -> None:
     click.echo(f"Upserted {count} broadcast rows")
 
 
+@cli.command("scrape-cup-final")
+@click.option(
+    "--date",
+    "game_date",
+    default=None,
+    help="The final's Eastern date, YYYY-MM-DD, when it is outside the default window.",
+)
+def scrape_cup_final_cmd(game_date: str | None) -> None:
+    """Store the NBA Cup final and its score from ESPN's scoreboard.
+
+    Looks from a week back to a few days ahead, in December only. Pass --date to
+    fetch an older final of the current season.
+    """
+    day = _parse_optional_date(game_date)
+    if day is not None and current_season(day) != current_season():
+        raise click.BadParameter("only the current season is loaded", param_hint="--date")
+    if scrape_cup_final(days=[day] if day is not None else None):
+        click.echo("Stored the NBA Cup final.")
+    else:
+        click.echo("No NBA Cup final to store.")
+
+
 @cli.command("scrape-play-by-play")
 @click.option(
     "--season",
@@ -298,6 +321,8 @@ def scrape_contracts_cmd(teams: str | None) -> None:
 @cli.command("scrape-daily")
 def scrape_daily_cmd() -> None:
     alert = SyncAlert("scrape-daily")
+    if alert.try_run("cup_final", scrape_cup_final, optional=True):
+        click.echo("NBA Cup final: stored from ESPN")
     games = alert.try_run("todays_games", scrape_todays_games)
     if games:
         click.echo(f"Found {len(games)} completed game(s) without box scores.")

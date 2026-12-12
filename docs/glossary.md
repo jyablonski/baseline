@@ -17,22 +17,23 @@ Terms that mean something specific here, and where they live in code. When the p
 
 ## Player value
 
-| Term           | Means                                                                                                          | In code                                              |
-| -------------- | -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| Game Score     | Hollinger's Game Score from one box score, without the foul term                                               | `mvp_box_score`                                      |
-| MVP game score | Game Score scaled up for a win, down for a loss                                                                | `mvp_game_score`                                     |
-| MVP score      | A season number: average MVP game score × availability. The house metric, not the official award vote          | `fct_player_mvp_scores.mvp_score`, `mvp_rank`        |
-| Availability   | The penalty for missed team games behind MVP score; meaningless over a few games                               | `availability_multiplier`, `mvp_availability_*` vars |
-| TS%            | True shooting: PTS / (2 × (FGA + 0.44 × FTA)), always from summed totals, never an average of game percentages | `true_shooting_pct`                                  |
+| Term           | Means                                                                                                                  | In code                                                                                     |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Game Score     | Hollinger's Game Score from one box score, without the foul term                                                       | `mvp_box_score`                                                                             |
+| MVP game score | Game Score scaled up for a win, down for a loss                                                                        | `mvp_game_score`                                                                            |
+| Avg MVP        | MVP game score averaged over a player's last 10 games, on `/players`. No availability penalty, so **not** an MVP score | `mvp_game_score_last_10`, `last_10_rank`; `last_10_mvp_game_score` on `GET /api/v1/players` |
+| MVP score      | A season number: average MVP game score × availability. The house metric, not the official award vote                  | `fct_player_mvp_scores.mvp_score`, `mvp_rank`                                               |
+| Availability   | The penalty for missed team games behind MVP score; meaningless over a few games                                       | `availability_multiplier`, `mvp_availability_*` vars                                        |
+| TS%            | True shooting: PTS / (2 × (FGA + 0.44 × FTA)), always from summed totals, never an average of game percentages         | `true_shooting_pct`                                                                         |
 
 ## Player trends
 
-| Term          | Means                                                                                                                       | In code                                                                       |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Last 10       | A player's own 10 newest Regular Season games with minutes, not their team's                                                | `*_last_10`, `trend_window_games`                                             |
-| Earlier games | The up to 20 games before the player's last 10, this season only. **Not** a season average, and never last season           | `*_baseline` (the column name predates this glossary), `trend_baseline_games` |
-| Qualified     | Enough games and minutes for a trend to be shown                                                                            | `is_qualified`, `trend_min_*` vars                                            |
-| Changed       | A trend stat whose change beats the player's usual game-to-game swings (Welch's z ≥ 2). Only these get an arrow or a colour | `*_z`, `*_changed`, `trend_noise_z`                                           |
+| Term          | Means                                                                                                                       | In code                                                                                                           |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Last 10       | A player's own 10 newest Regular Season games with minutes, not their team's                                                | `*_last_10`, `trend_window_games`                                                                                 |
+| Earlier games | The up to 20 games before a player's or team's last 10, this season only. **Not** a season average, and never last season   | `*_baseline` (the column name predates this glossary), `trend_baseline_games`; `earlier_*` on `GET /api/v1/teams` |
+| Qualified     | Enough games and minutes for a trend to be shown                                                                            | `is_qualified`, `trend_min_*` vars                                                                                |
+| Changed       | A trend stat whose change beats the player's usual game-to-game swings (Welch's z ≥ 2). Only these get an arrow or a colour | `*_z`, `*_changed`, `trend_noise_z`                                                                               |
 
 ## Injuries
 

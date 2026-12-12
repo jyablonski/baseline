@@ -30,6 +30,8 @@ exposures:
       - ref('fct_reddit_posts')
       - ref('fct_standings')
       - ref('fct_team_game_results')
+      - ref('fct_team_rating_trends')
+      - ref('fct_team_stat_splits')
       - ref('fct_transaction_participants')
       - ref('fct_transactions')
 
