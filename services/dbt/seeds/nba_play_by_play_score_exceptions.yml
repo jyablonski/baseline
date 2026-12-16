@@ -1,0 +1,35 @@
+version: 2
+
+seeds:
+  - name: nba_play_by_play_score_exceptions
+    description: >
+      Final games whose Basketball-Reference play-by-play is missing scoring
+      that its box score has, checked by hand. assert_play_by_play_final_score_matches
+      skips a listed game only while its last scored play-by-play row still shows
+      the score recorded here, so a re-scrape that changes it is checked again.
+      Delete the row once Basketball-Reference corrects the page and the game is
+      re-scraped (docs/decisions/0015).
+    config:
+      column_types:
+        game_id: uuid
+        play_by_play_home_score: integer
+        play_by_play_away_score: integer
+        reason: varchar(255)
+    columns:
+      - name: game_id
+        description: Baseline game UUID; matches source.games.
+        data_tests:
+          - unique
+          - not_null
+      - name: play_by_play_home_score
+        description: Home score on the game's last scored play-by-play row, as Basketball-Reference publishes it.
+        data_tests:
+          - not_null
+      - name: play_by_play_away_score
+        description: Away score on the game's last scored play-by-play row, as Basketball-Reference publishes it.
+        data_tests:
+          - not_null
+      - name: reason
+        description: The matchup and date, and what the play-by-play is missing.
+        data_tests:
+          - not_null

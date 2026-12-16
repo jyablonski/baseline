@@ -79,6 +79,12 @@ vars:
   # Underdog's pregame market win probability at or below this.
   highlight_upset_max_wp: 0.30
 
+  # Days a player can play for a team his roster still does not list before
+  # assert_player_team_matches_latest_game fails; until then the _recent test
+  # warns. Covers Basketball-Reference's roster pages lagging its box scores
+  # after a trade (docs/decisions/0016).
+  player_team_mismatch_grace_days: 7
+
   # Injury knobs (int_player_notability, fct_player_injuries, fct_game_injuries).
   # A notable absence: inside the team's top N or the league's top N by average
   # Regular Season game score, with at least this many games.
