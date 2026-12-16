@@ -654,6 +654,18 @@ if "${TEAM_TEST[@]}"; then
   echo "expected assert_player_team_matches_latest_game to fail on an undated team change" >&2
   exit 1
 fi
+# Inside the grace period the same mismatch warns instead of failing
+# (docs/decisions/0016). The seed's games are from 2024-25, so widen the grace
+# to bring them inside it.
+RECENT_VARS='{player_team_mismatch_grace_days: 100000}'
+# Must pass: the mismatch is inside the widened grace.
+uv run dbt test --profiles-dir . --select assert_player_team_matches_latest_game --vars "$RECENT_VARS"
+uv run dbt test --profiles-dir . --select assert_player_team_matches_latest_game_recent --vars "$RECENT_VARS" --store-failures
+RECENT="$("${PSQL[@]}" -Atc "SELECT count(*) FROM dbt_test__audit.assert_player_team_matches_latest_game_recent")"
+if [[ "$RECENT" != "1" ]]; then
+  echo "expected assert_player_team_matches_latest_game_recent to warn on one recent mismatch, got $RECENT" >&2
+  exit 1
+fi
 "${PSQL[@]}" -c "UPDATE source.players SET team_changed_at = NOW() WHERE player_id = '11111111-1111-4111-8111-111111111111'"
 uv run dbt run --profiles-dir . --select stg_players dim_players
 "${TEAM_TEST[@]}"

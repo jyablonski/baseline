@@ -1,6 +1,6 @@
 # 0012: A roster move is dated, and that date, not the transactions log, excuses a team mismatch
 
-**Status:** Accepted. **Decided:** 2026-12-06. Builds on [0009](0009-active-means-on-a-roster.md).
+**Status:** Accepted; partly superseded by [0016](0016-player-team-mismatch-grace.md) (an undated mismatch warns for a week before failing). **Decided:** 2026-12-06. Builds on [0009](0009-active-means-on-a-roster.md).
 
 ## Context
 

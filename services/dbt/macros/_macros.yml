@@ -45,3 +45,6 @@ macros:
       - name: season
         type: string
         description: SQL expression holding a season label.
+
+  - name: player_team_mismatches
+    description: Query (not an expression) for active players whose dim_players team differs from their latest game's team with no later dated roster move, with on_team_since, the first game of their current run with that team. Shared by assert_player_team_matches_latest_game (past the grace period, fails) and assert_player_team_matches_latest_game_recent (inside it, warns), so the two split one set of rows.
