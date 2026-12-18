@@ -45,5 +45,6 @@ services/dbt/.user.yml
 .tilt/
 .cubestore/
 pgdata/
+wow-out/
 backups/
 docs/plans/

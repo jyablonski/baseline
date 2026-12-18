@@ -80,7 +80,7 @@ A successful refresh is otherwise silent. The freshness check below covers the o
 
 ## Scheduling
 
-Six cron entries on the VM. None of this starts with `make up`.
+Seven cron entries on the VM. None of this starts with `make up`.
 
 ```cron
 0 12  * * * cd /opt/nba && flock -n /tmp/nba-refresh.lock make prod-refresh TRIGGER=scheduled >> /opt/nba/logs/refresh-daily.log 2>&1
@@ -89,11 +89,14 @@ Six cron entries on the VM. None of this starts with `make up`.
 *     * * * * cd /opt/nba && make prod-admin-jobs >> /opt/nba/logs/admin-jobs.log 2>&1
 0 17  * * * cd /opt/nba && make prod-db-backup >> /opt/nba/logs/backup.log 2>&1
 0 15  * * 0 cd /opt/nba && make db-restore-test >> /opt/nba/logs/restore-test.log 2>&1
+*/20 * * * * cd /opt/nba && flock -n /tmp/nba-wow.lock make prod-wow >> /opt/nba/logs/wow.log 2>&1
 ```
 
 The refresh stays on 12:00 UTC all year; `/about` shows it in the reader's time zone (Eastern by default), so its local time moves with daylight saving. The page reads the hour from `DAILY_REFRESH_UTC_HOUR` in `services/frontend/src/lib/timezones.ts`: change it with the crontab, along with the hand-maintained `source.scrape_pipeline.daily_refresh_utc`.
 
 **Always use the `make prod-*` targets, never raw `docker compose`.** Without `IMAGE_PREFIX`/`IMAGE_TAG` the overlay resolves bare `nba-*:latest`, which does not exist on the box — so Compose silently _builds_ it from the working tree instead of failing. `make refresh` has the same trap. `/opt/nba/logs/` must also exist, or cron's redirect fails before `make` runs.
+
+The last entry builds the guild's WoW raid reports for `wow.jyablonski.dev` ([features/wow-reports.md](features/wow-reports.md)). It has nothing to do with the NBA pipeline: its own lock, so it never waits on or blocks the refresh, and no database. `/opt/nba/wow` must exist and belong to the deploy user, or `prod-wow` refuses to run. A Warcraft Logs throttle exits 0 and the next tick carries on.
 
 `TRIGGER=scheduled` on the refresh entry is what makes `/admin` show that run's trigger as `scheduled`. Everything else records `manual`: a refresh or `make dbt` run by hand, and the `/admin` buttons (they reach `make` through `prod-admin-jobs`, which does not pass it).
 

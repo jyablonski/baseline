@@ -1,4 +1,4 @@
-# Production overlay for docker-compose.yml. Do not start scraper / dbt / ml / cron.
+# Production overlay for docker-compose.yml. Do not start scraper / dbt / ml / wow / cron.
 # IMAGE_PREFIX/IMAGE_TAG select prebuilt registry images; unset means the local
 # `nba-*:latest` this box built. Set PUBLIC_URL to move off baseline.jyablonski.dev
 # (the Caddyfile hardcodes the same host separately — ACME needs it there).
@@ -52,6 +52,15 @@ services:
   ml:
     image: ${IMAGE_PREFIX:-}nba-ml:${IMAGE_TAG:-latest}
     volumes: !reset []
+
+  # `!override`, not `!reset []`: drop the base src and ./wow-out mounts but keep
+  # one, and `!reset` would discard any list given with it. /opt/nba/wow must
+  # exist and belong to the deploy user (prod-wow runs as that user).
+  wow:
+    image: ${IMAGE_PREFIX:-}nba-wow:${IMAGE_TAG:-latest}
+    volumes: !override
+      - /opt/nba/wow:/out
+    mem_limit: 256m
 
   mcp:
     image: ${IMAGE_PREFIX:-}nba-mcp:${IMAGE_TAG:-latest}
@@ -117,6 +126,8 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+      # Static raid reports written by `make prod-wow` (wow.jyablonski.dev).
+      - /opt/nba/wow:/srv/wow:ro
     mem_limit: 128m
     depends_on:
       - api

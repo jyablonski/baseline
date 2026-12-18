@@ -87,7 +87,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [lib, api, scraper, mcp, cube, ml, migrate]
+        service: [lib, api, scraper, mcp, cube, ml, migrate, wow]
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.2

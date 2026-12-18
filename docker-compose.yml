@@ -175,6 +175,24 @@ services:
     profiles:
       - tools
 
+  # Post-raid Warcraft Logs reports (docs/features/wow-reports.md). Nothing to
+  # do with NBA data and never touches Postgres, hence no depends_on. One-shot:
+  # `make wow` locally, host cron -> `make prod-wow` in production. Writes HTML
+  # to the bind mount, which Caddy serves read-only at wow.jyablonski.dev.
+  wow:
+    image: nba-wow
+    build:
+      context: ./services/wow
+      target: ${DOCKER_TARGET:-runtime}
+    env_file: .env
+    environment:
+      WOW_OUT_DIR: /out
+    volumes:
+      - ./services/wow/src:/app/src
+      - ${WOW_OUT_DIR_HOST:-./wow-out}:/out
+    profiles:
+      - tools
+
   mcp:
     image: nba-mcp
     build:

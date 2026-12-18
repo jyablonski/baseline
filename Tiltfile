@@ -2,7 +2,7 @@
 # Production is compose + Caddy (`docker-compose.prod.yml`), not Tilt — see docs/plans/2026-09/oci-caddy-hosting.md.
 # Usage: `make up` (or `tilt up`) — postgres, migrate, cube, api, frontend, mcp.
 # Optional compose profiles (do not enable by default; they start extra services):
-#   tilt up -- --profiles tools (scraper, dbt, and ml)
+#   tilt up -- --profiles tools (scraper, dbt, ml, and wow)
 #   tilt up -- --profiles tools --profiles cron
 # docker_build has no platform pin — images match the host CPU (amd64 or arm64).
 
@@ -187,6 +187,25 @@ if "tools" in profiles:
             sync("./services/ml/src", "/app/src"),
         ],
     )
+
+    # Post-raid WoW reports. CMD is --help, so a tools-profile `tilt up` never
+    # calls Warcraft Logs; `make wow` runs it.
+    docker_build(
+        "nba-wow",
+        context="./services/wow",
+        dockerfile="./services/wow/Dockerfile",
+        target="development",
+        only=["src", "pyproject.toml", "uv.lock", "Dockerfile", ".python-version"],
+        ignore=["**/__pycache__", "**/.pytest_cache", "**/htmlcov", "**/.venv"],
+        live_update=[
+            fall_back_on([
+                "./services/wow/Dockerfile",
+                "./services/wow/pyproject.toml",
+                "./services/wow/uv.lock",
+            ]),
+            sync("./services/wow/src", "/app/src"),
+        ],
+    )
 docker_build(
     "nba-mcp",
     # Repo root, like nba-api.
@@ -238,6 +257,7 @@ if "tools" in profiles:
     dc_resource("scraper", resource_deps=["migrate"])
     dc_resource("dbt", resource_deps=["migrate"])
     dc_resource("ml", resource_deps=["migrate"])
+    dc_resource("wow")
 
 if "cron" in profiles:
     dc_resource("refresh-daily", resource_deps=["migrate"])

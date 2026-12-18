@@ -22,3 +22,4 @@ Each record has a status (`Accepted`, or `Superseded by NNNN`), the date it was 
 | [0014](0014-ratings-plot-marks.md)               | The ratings plot marks a team's move from its earlier games, only past its usual swings                                     |
 | [0015](0015-play-by-play-score-exceptions.md)    | A play-by-play that Basketball-Reference publishes short is listed in a seed, not patched                                   |
 | [0016](0016-player-team-mismatch-grace.md)       | A player's team mismatch warns for a week before it fails dbt                                                               |
+| [0017](0017-wow-reports-are-static-files.md)     | WoW raid reports are static files written by host cron and served by Caddy; no wow service                                  |

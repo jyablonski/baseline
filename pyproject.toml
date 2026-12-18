@@ -53,6 +53,12 @@ known-first-party = [
     "elo",
     "elo_v1",
     "metrics",
+    "analysis",
+    "publish",
+    "render",
+    "report",
+    "runner",
+    "wcl",
 ]
 
 [tool.ty.environment]
