@@ -1,0 +1,1043 @@
+{
+  "T0": 1765000000000,
+  "meta": {
+    "reportData": {
+      "report": {
+        "title": "Hyjal Tuesday",
+        "startTime": 1765000000000,
+        "endTime": 1765000900000,
+        "guild": {
+          "name": "Test Guild"
+        },
+        "zone": {
+          "name": "Hyjal Summit"
+        },
+        "fights": [
+          {
+            "id": 1,
+            "name": "Rage Winterchill",
+            "encounterID": 618,
+            "kill": true,
+            "startTime": 100000,
+            "endTime": 400000,
+            "size": 20,
+            "difficulty": 3,
+            "fightPercentage": null,
+            "friendlyPlayers": [1, 2, 3, 4],
+            "enemyNPCs": [
+              {
+                "id": 50
+              },
+              {
+                "id": 51
+              }
+            ]
+          },
+          {
+            "id": 2,
+            "name": "Anetheron",
+            "encounterID": 619,
+            "kill": false,
+            "startTime": 500000,
+            "endTime": 700000,
+            "size": 20,
+            "difficulty": 3,
+            "fightPercentage": 35.2,
+            "friendlyPlayers": [1, 2, 3, 4],
+            "enemyNPCs": [
+              {
+                "id": 50
+              },
+              {
+                "id": 51
+              }
+            ]
+          },
+          {
+            "id": 3,
+            "name": "Gizrul the Slavener",
+            "encounterID": 9001,
+            "kill": true,
+            "startTime": 750000,
+            "endTime": 800000,
+            "size": 20,
+            "difficulty": 10,
+            "fightPercentage": null,
+            "friendlyPlayers": [1, 2, 3, 4],
+            "enemyNPCs": [
+              {
+                "id": 50
+              },
+              {
+                "id": 51
+              }
+            ]
+          }
+        ],
+        "masterData": {
+          "abilities": [
+            {
+              "gameID": 7386,
+              "name": "Sunder Armor"
+            },
+            {
+              "gameID": 11198,
+              "name": "Expose Armor"
+            },
+            {
+              "gameID": 17534,
+              "name": "Healing Potion"
+            },
+            {
+              "gameID": 17531,
+              "name": "Restore Mana"
+            },
+            {
+              "gameID": 7676,
+              "name": "Restore Energy"
+            },
+            {
+              "gameID": 11732,
+              "name": "Healthstone"
+            },
+            {
+              "gameID": 527,
+              "name": "Dispel Magic"
+            },
+            {
+              "gameID": 19505,
+              "name": "Devour Magic"
+            },
+            {
+              "gameID": 1769,
+              "name": "Kick"
+            },
+            {
+              "gameID": 19244,
+              "name": "Spell Lock"
+            },
+            {
+              "gameID": 99,
+              "name": "Frostbolt"
+            },
+            {
+              "gameID": 12345,
+              "name": "Unholy Frenzy"
+            },
+            {
+              "gameID": 17626,
+              "name": "Flask of the Titans"
+            },
+            {
+              "gameID": 10610,
+              "name": "Windfury Totem"
+            },
+            {
+              "gameID": 10614,
+              "name": "Windfury Totem"
+            },
+            {
+              "gameID": 1,
+              "name": "Melee"
+            },
+            {
+              "gameID": 10308,
+              "name": "Hammer of Justice"
+            },
+            {
+              "gameID": 1324517,
+              "name": "Hammer of Justice"
+            },
+            {
+              "gameID": 8643,
+              "name": "Kidney Shot"
+            }
+          ],
+          "actors": [
+            {
+              "id": 1,
+              "name": "Tanky",
+              "type": "Player",
+              "subType": "Warrior",
+              "petOwner": null
+            },
+            {
+              "id": 2,
+              "name": "Healz",
+              "type": "Player",
+              "subType": "Priest",
+              "petOwner": null
+            },
+            {
+              "id": 3,
+              "name": "Stabby",
+              "type": "Player",
+              "subType": "Rogue",
+              "petOwner": null
+            },
+            {
+              "id": 4,
+              "name": "Locky",
+              "type": "Player",
+              "subType": "Warlock",
+              "petOwner": null
+            },
+            {
+              "id": 10,
+              "name": "Felhunter",
+              "type": "Pet",
+              "subType": "Pet",
+              "petOwner": 4
+            },
+            {
+              "id": 50,
+              "name": "Rage Winterchill",
+              "type": "NPC",
+              "subType": "Boss",
+              "petOwner": null
+            },
+            {
+              "id": 51,
+              "name": "Ghoul",
+              "type": "NPC",
+              "subType": "NPC",
+              "petOwner": null
+            }
+          ]
+        }
+      }
+    }
+  },
+  "players": {
+    "reportData": {
+      "report": {
+        "playerDetails": {
+          "data": {
+            "playerDetails": {
+              "tanks": [
+                {
+                  "name": "Tanky",
+                  "id": 1,
+                  "type": "Warrior",
+                  "specs": [
+                    {
+                      "spec": "Protection",
+                      "count": 2
+                    }
+                  ]
+                }
+              ],
+              "healers": [
+                {
+                  "name": "Healz",
+                  "id": 2,
+                  "type": "Priest",
+                  "specs": [
+                    {
+                      "spec": "Holy",
+                      "count": 2
+                    }
+                  ]
+                }
+              ],
+              "dps": [
+                {
+                  "name": "Stabby",
+                  "id": 3,
+                  "type": "Rogue",
+                  "specs": [
+                    {
+                      "spec": "Combat",
+                      "count": 2
+                    }
+                  ]
+                },
+                {
+                  "name": "Locky",
+                  "id": 4,
+                  "type": "Warlock",
+                  "specs": [
+                    {
+                      "spec": "Destruction",
+                      "count": 1
+                    },
+                    {
+                      "spec": "Affliction",
+                      "count": 1
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "buffs": {
+    "reportData": {
+      "report": {
+        "table": {
+          "data": {
+            "auras": [
+              {
+                "name": "Flask of the Titans",
+                "guid": 17626,
+                "type": 1,
+                "totalUptime": 500000,
+                "bands": []
+              },
+              {
+                "name": "Elixir of the Mongoose",
+                "guid": 17538,
+                "type": 1,
+                "totalUptime": 300000,
+                "bands": []
+              },
+              {
+                "name": "Well Fed",
+                "guid": 24799,
+                "type": 1,
+                "totalUptime": 300000,
+                "bands": []
+              },
+              {
+                "name": "Power Word: Fortitude",
+                "guid": 10938,
+                "type": 1,
+                "totalUptime": 500000,
+                "bands": []
+              },
+              {
+                "name": "Elixir of the Giants",
+                "guid": 11405,
+                "type": 1,
+                "totalUptime": 300000,
+                "bands": []
+              },
+              {
+                "name": "Greater Mageblood Elixir",
+                "guid": 1400020,
+                "type": 1,
+                "totalUptime": 300000,
+                "bands": []
+              },
+              {
+                "name": "Elixir of Greater Agility",
+                "guid": 11334,
+                "type": 1,
+                "totalUptime": 300000,
+                "bands": []
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "bands": {
+    "reportData": {
+      "report": {
+        "a17626": {
+          "data": {
+            "auras": [
+              {
+                "name": "Tanky",
+                "id": 1,
+                "bands": [
+                  {
+                    "startTime": 100000,
+                    "endTime": 400000
+                  },
+                  {
+                    "startTime": 500000,
+                    "endTime": 700000
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "a17538": {
+          "data": {
+            "auras": [
+              {
+                "name": "Stabby",
+                "id": 3,
+                "bands": [
+                  {
+                    "startTime": 100000,
+                    "endTime": 400000
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "a24799": {
+          "data": {
+            "auras": [
+              {
+                "name": "Tanky",
+                "id": 1,
+                "bands": [
+                  {
+                    "startTime": 100000,
+                    "endTime": 350000
+                  }
+                ]
+              },
+              {
+                "name": "Healz",
+                "id": 2,
+                "bands": []
+              }
+            ]
+          }
+        },
+        "a11405": {
+          "data": {
+            "auras": [
+              {
+                "name": "Tanky",
+                "id": 1,
+                "bands": [
+                  {
+                    "startTime": 100000,
+                    "endTime": 700000
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "a1400020": {
+          "data": {
+            "auras": [
+              {
+                "name": "Healz",
+                "id": 2,
+                "bands": [
+                  {
+                    "startTime": 500000,
+                    "endTime": 600000
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "a11334": {
+          "data": {
+            "auras": [
+              {
+                "name": "Stabby",
+                "id": 3,
+                "bands": [
+                  {
+                    "startTime": 100000,
+                    "endTime": 250000
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "events": {
+    "Casts": [
+      {
+        "pin": "0",
+        "timestamp": 120000,
+        "type": "cast",
+        "sourceID": 1,
+        "targetID": 50,
+        "abilityGameID": 7386,
+        "fight": 1
+      },
+      {
+        "pin": "0",
+        "timestamp": 130000,
+        "type": "cast",
+        "sourceID": 1,
+        "targetID": 50,
+        "abilityGameID": 7386,
+        "fight": 1
+      },
+      {
+        "pin": "0",
+        "timestamp": 250000,
+        "type": "cast",
+        "sourceID": 3,
+        "targetID": 3,
+        "abilityGameID": 17534,
+        "fight": 1
+      },
+      {
+        "pin": "0",
+        "timestamp": 540000,
+        "type": "cast",
+        "sourceID": 2,
+        "targetID": 2,
+        "abilityGameID": 17531,
+        "fight": 2
+      },
+      {
+        "pin": "0",
+        "timestamp": 50000,
+        "type": "cast",
+        "sourceID": 3,
+        "targetID": 3,
+        "abilityGameID": 7676
+      },
+      {
+        "pin": "0",
+        "timestamp": 120000,
+        "type": "cast",
+        "sourceID": 1,
+        "targetID": 50,
+        "abilityGameID": 10308,
+        "fight": 1
+      },
+      {
+        "pin": "0",
+        "timestamp": 450000,
+        "type": "cast",
+        "sourceID": 1,
+        "targetID": 51,
+        "abilityGameID": 10308
+      },
+      {
+        "pin": "0",
+        "timestamp": 130000,
+        "type": "cast",
+        "sourceID": 3,
+        "targetID": 50,
+        "abilityGameID": 8643,
+        "fight": 1
+      }
+    ],
+    "Debuffs": [
+      {
+        "pin": "0",
+        "timestamp": 110000,
+        "type": "applydebuff",
+        "sourceID": 1,
+        "targetID": 50,
+        "abilityGameID": 7386,
+        "fight": 1
+      },
+      {
+        "pin": "0",
+        "timestamp": 120000,
+        "type": "applydebuffstack",
+        "sourceID": 1,
+        "targetID": 50,
+        "abilityGameID": 7386,
+        "fight": 1,
+        "stack": 2
+      },
+      {
+        "pin": "0",
+        "timestamp": 130000,
+        "type": "applydebuffstack",
+        "sourceID": 1,
+        "targetID": 50,
+        "abilityGameID": 7386,
+        "fight": 1,
+        "stack": 3
+      },
+      {
+        "pin": "0",
+        "timestamp": 140000,
+        "type": "applydebuffstack",
+        "sourceID": 1,
+        "targetID": 50,
+        "abilityGameID": 7386,
+        "fight": 1,
+        "stack": 4
+      },
+      {
+        "pin": "0",
+        "timestamp": 150000,
+        "type": "applydebuffstack",
+        "sourceID": 1,
+        "targetID": 50,
+        "abilityGameID": 7386,
+        "fight": 1,
+        "stack": 5
+      },
+      {
+        "pin": "0",
+        "timestamp": 350000,
+        "type": "removedebuff",
+        "sourceID": 1,
+        "targetID": 50,
+        "abilityGameID": 7386,
+        "fight": 1
+      },
+      {
+        "pin": "0",
+        "timestamp": 120000,
+        "type": "applydebuff",
+        "sourceID": 1,
+        "targetID": 51,
+        "abilityGameID": 7386,
+        "fight": 1
+      },
+      {
+        "pin": "0",
+        "timestamp": 550000,
+        "type": "refreshdebuff",
+        "sourceID": 3,
+        "targetID": 50,
+        "abilityGameID": 11198,
+        "fight": 2
+      },
+      {
+        "pin": "0",
+        "timestamp": 600000,
+        "type": "removedebuff",
+        "sourceID": 3,
+        "targetID": 50,
+        "abilityGameID": 11198,
+        "fight": 2
+      },
+      {
+        "pin": "0",
+        "timestamp": 450001,
+        "type": "applydebuff",
+        "sourceID": 1,
+        "targetID": 51,
+        "abilityGameID": 1324517
+      },
+      {
+        "pin": "0",
+        "timestamp": 455000,
+        "type": "removedebuff",
+        "sourceID": 1,
+        "targetID": 51,
+        "abilityGameID": 1324517
+      },
+      {
+        "pin": "0",
+        "timestamp": 130001,
+        "type": "applydebuff",
+        "sourceID": 3,
+        "targetID": 50,
+        "abilityGameID": 8643,
+        "fight": 1
+      }
+    ],
+    "Dispels": [
+      {
+        "pin": "0",
+        "timestamp": 200000,
+        "type": "dispel",
+        "sourceID": 2,
+        "targetID": 1,
+        "abilityGameID": 527,
+        "extraAbilityGameID": 99,
+        "fight": 1
+      },
+      {
+        "pin": "0",
+        "timestamp": 210000,
+        "type": "dispel",
+        "sourceID": 10,
+        "targetID": 50,
+        "abilityGameID": 19505,
+        "extraAbilityGameID": 12345,
+        "isBuff": true,
+        "fight": 1
+      },
+      {
+        "pin": "0",
+        "timestamp": 211000,
+        "type": "removedebuff",
+        "sourceID": 2,
+        "targetID": 1,
+        "abilityGameID": 99,
+        "fight": 1
+      }
+    ],
+    "Interrupts": [
+      {
+        "pin": "0",
+        "timestamp": 220000,
+        "type": "interrupt",
+        "sourceID": 3,
+        "targetID": 50,
+        "abilityGameID": 1769,
+        "extraAbilityGameID": 99,
+        "fight": 1
+      },
+      {
+        "pin": "0",
+        "timestamp": 230000,
+        "type": "interrupt",
+        "sourceID": 10,
+        "targetID": 50,
+        "abilityGameID": 19244,
+        "extraAbilityGameID": 99,
+        "fight": 1
+      },
+      {
+        "pin": "0",
+        "timestamp": 460000,
+        "type": "interrupt",
+        "sourceID": 3,
+        "targetID": 51,
+        "abilityGameID": 1769,
+        "extraAbilityGameID": 99
+      }
+    ],
+    "CombatantInfo": [
+      {
+        "pin": "0",
+        "timestamp": 100000,
+        "type": "combatantinfo",
+        "sourceID": 1,
+        "fight": 1,
+        "gear": [
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 19019,
+            "temporaryEnchant": 2628
+          }
+        ]
+      },
+      {
+        "pin": "0",
+        "timestamp": 100000,
+        "type": "combatantinfo",
+        "sourceID": 3,
+        "fight": 1,
+        "gear": [
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          },
+          {
+            "id": 0
+          }
+        ]
+      },
+      {
+        "pin": "0",
+        "timestamp": 500000,
+        "type": "combatantinfo",
+        "sourceID": 1,
+        "fight": 2,
+        "gear": []
+      }
+    ],
+    "DamageDone": [
+      {
+        "pin": "0",
+        "type": "damage",
+        "abilityGameID": 10610,
+        "targetID": 50,
+        "timestamp": 150000,
+        "sourceID": 3,
+        "fight": 1
+      },
+      {
+        "pin": "0",
+        "type": "damage",
+        "abilityGameID": 10610,
+        "targetID": 50,
+        "timestamp": 200000,
+        "sourceID": 3,
+        "fight": 1
+      },
+      {
+        "pin": "0",
+        "type": "damage",
+        "abilityGameID": 10610,
+        "targetID": 50,
+        "timestamp": 250000,
+        "sourceID": 3,
+        "fight": 1
+      },
+      {
+        "pin": "0",
+        "type": "damage",
+        "abilityGameID": 10610,
+        "targetID": 50,
+        "timestamp": 760000,
+        "sourceID": 1,
+        "fight": 3
+      }
+    ]
+  },
+  "deaths": {
+    "reportData": {
+      "report": {
+        "table": {
+          "data": {
+            "entries": [
+              {
+                "name": "P3",
+                "id": 3,
+                "guid": 1003,
+                "type": "Player",
+                "timestamp": 300000,
+                "fight": 1,
+                "damage": {
+                  "total": 9000,
+                  "sources": [
+                    {
+                      "name": "Rage Winterchill",
+                      "total": 9000,
+                      "type": "NPC"
+                    }
+                  ]
+                },
+                "killingBlow": {
+                  "name": "Frost Nova",
+                  "guid": 1
+                },
+                "deathWindow": 4000,
+                "overkill": 1234
+              },
+              {
+                "name": "P4",
+                "id": 4,
+                "guid": 1004,
+                "type": "Player",
+                "timestamp": 560000,
+                "fight": 2,
+                "damage": {
+                  "total": 9000,
+                  "sources": [
+                    {
+                      "name": "Anetheron",
+                      "total": 9000,
+                      "type": "NPC"
+                    }
+                  ]
+                },
+                "killingBlow": {
+                  "name": "Melee",
+                  "guid": 1
+                },
+                "deathWindow": 1500,
+                "overkill": 1234
+              },
+              {
+                "name": "P2",
+                "id": 2,
+                "guid": 1002,
+                "type": "Player",
+                "timestamp": 600000,
+                "fight": 2,
+                "damage": {
+                  "total": 9000,
+                  "sources": [
+                    {
+                      "name": "Anetheron",
+                      "total": 9000,
+                      "type": "NPC"
+                    }
+                  ]
+                },
+                "killingBlow": {
+                  "name": "Carrion Swarm",
+                  "guid": 1
+                },
+                "deathWindow": 4000,
+                "overkill": 1234
+              },
+              {
+                "name": "P1",
+                "id": 1,
+                "guid": 1001,
+                "type": "Player",
+                "timestamp": 650000,
+                "fight": 2,
+                "damage": {
+                  "total": 9000,
+                  "sources": [
+                    {
+                      "name": "Anetheron",
+                      "total": 9000,
+                      "type": "NPC"
+                    }
+                  ]
+                },
+                "killingBlow": {
+                  "name": "Inferno",
+                  "guid": 1
+                },
+                "deathWindow": 4000,
+                "overkill": 1234
+              },
+              {
+                "name": "P1",
+                "id": 1,
+                "guid": 1001,
+                "type": "Player",
+                "timestamp": 790000,
+                "fight": 3,
+                "damage": {
+                  "total": 9000,
+                  "sources": [
+                    {
+                      "name": "Gizrul",
+                      "total": 9000,
+                      "type": "NPC"
+                    }
+                  ]
+                },
+                "killingBlow": {
+                  "name": "Melee",
+                  "guid": 1
+                },
+                "deathWindow": 4000,
+                "overkill": 1234
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "listing": {
+    "reportData": {
+      "reports": {
+        "data": [
+          {
+            "code": "ABC123",
+            "title": "Hyjal Tuesday",
+            "startTime": 1765000000000,
+            "endTime": 1765000900000,
+            "zone": {
+              "name": "Hyjal Summit"
+            },
+            "fights": [
+              {
+                "encounterID": 618,
+                "difficulty": 3
+              },
+              {
+                "encounterID": 9001,
+                "difficulty": 10
+              }
+            ]
+          },
+          {
+            "code": "DUNG01",
+            "title": "UBRS run",
+            "startTime": 1764913600000,
+            "endTime": 1764920000000,
+            "zone": {
+              "name": "Blackrock Spire"
+            },
+            "fights": [
+              {
+                "encounterID": 9001,
+                "difficulty": 10
+              }
+            ]
+          },
+          {
+            "code": "TRASH1",
+            "title": "Trash",
+            "startTime": 1764827200000,
+            "endTime": 1764828000000,
+            "zone": null,
+            "fights": []
+          }
+        ]
+      }
+    }
+  }
+}

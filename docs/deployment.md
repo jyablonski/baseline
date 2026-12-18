@@ -40,12 +40,12 @@ Shipping also needs the repo variable `ENABLE_OCI_DEPLOY=true`. Without it, `mai
 All jobs run in parallel and must pass before anything is built. Each is one `make` target, so CI runs what you run locally ([testing.md](testing.md)).
 
 - **Quality**: pre-commit hooks (`make quality`: ruff, prettier, `ty`, eslint, tsc) and dbt metadata linting (`make dbt-score`).
-- **Unit Tests**: Vitest for the frontend, plus one matrix job for the Python services (`lib`, `api`, `scraper`, `mcp`, `cube`, `ml`, `migrate`). They share one setup (uv, pytest, Testcontainers), so the job is written once and runs `make test-<service>` per service. `fail-fast: false` keeps one failure from hiding the rest. Testcontainers integration tests run here too, since they're the only tests that hit Alembic and real SQL.
+- **Unit Tests**: Vitest for the frontend, plus one matrix job for the Python services (`lib`, `api`, `scraper`, `mcp`, `cube`, `ml`, `migrate`, `wow`). They share one setup (uv, pytest, Testcontainers), so the job is written once and runs `make test-<service>` per service. `fail-fast: false` keeps one failure from hiding the rest. Testcontainers integration tests run here too, since they're the only tests that hit Alembic and real SQL.
 - **E2E**: Playwright against a mocked API, a full dbt build on a throwaway Postgres, and the `/admin` job runner against a real Postgres.
 
 ## 2. Build images to GHCR
 
-The `images` job runs `docker buildx bake --push prod` ([docker-bake.hcl](../docker-bake.hcl)), building every production image: `api`, `frontend`, `migrate`, `mcp` and `cube` for the live site, and `scraper`, `dbt` and `ml` for the daily refresh.
+The `images` job runs `docker buildx bake --push prod` ([docker-bake.hcl](../docker-bake.hcl)), building every production image: `api`, `frontend`, `migrate`, `mcp` and `cube` for the live site, `scraper`, `dbt` and `ml` for the daily refresh, and `wow` for the raid reports cron job.
 
 - **arm64 runner.** The VM is ARM (OCI Ampere A1), so images build natively on `ubuntu-24.04-arm`. Emulating ARM is about 10x slower.
 - **Tagged by commit.** Images push as `ghcr.io/<owner>/nba-<service>:<sha>` and `:latest`. Deploys use the sha, so you always know what's live.
@@ -85,6 +85,16 @@ The `smoke` job runs `make prod-smoke EXPECTED_SHA=<sha>` ([scripts/smoke-test.s
 It checks the home page, the deployed sha on `/about`, the API, auth routing, and that `/mcp` still requires its token (401). Checks are read-only, need no secrets, and retry so a slow-starting container doesn't fail the run. The script's header lists each one.
 
 Run it any time with `make prod-smoke`.
+
+## WoW raid reports: one-time setup
+
+`wow.jyablonski.dev` serves static reports from `/opt/nba/wow`, written by the `prod-wow` cron job ([features/wow-reports.md](features/wow-reports.md), [0017](decisions/0017-wow-reports-are-static-files.md)). CI bakes and pushes `nba-wow` with the other images, and Caddy mounts the directory read-only. On the VM, once:
+
+1. Add a grey-cloud (DNS only) A record for `wow.jyablonski.dev` pointing at the VM, like `baseline` and `stats`. Caddy gets the certificate over HTTP-01 on :80.
+2. Set `WCL_CLIENT_ID`, `WCL_CLIENT_SECRET` and `WCL_GUILD_ID` in `/opt/nba/.env`, plus `DISCORD_WEBHOOK_URL` if you want posts. The others have defaults (`.env.example`).
+3. `mkdir -p /opt/nba/wow` as the deploy user, before the first deploy that mounts it. Otherwise Docker creates it as root and `prod-wow` cannot write to it.
+4. Deploy, then `make prod-caddy-reload` (a deploy already recreates Caddy; this is only needed if Caddy was started before the directory existed).
+5. Add the `*/20` crontab line from [operations.md](operations.md#scheduling), then run `make prod-wow` once by hand and check the log.
 
 ## 5. Slack notification
 

@@ -26,7 +26,7 @@ Prefer [docs/](docs/) and root [README.md](README.md) over inventing behavior.
 - Do not commit unless the user asks
 - Do not invent features; label planned vs current
 - dbt owns SQL + YAML tests, not Python unit tests
-- Scraper / dbt / ml → profile `tools`; MCP is on the default stack
+- Scraper / dbt / ml / wow → profile `tools`; MCP is on the default stack
 - Markdown: never impose a line-length / wrap limit. Do not hard-wrap prose in `.md` files. Do not reflow paragraphs to 80 (or any) columns. Coding agents must not “fix” wrapping by adding mid-paragraph newlines.
 
 ## Service map
@@ -38,6 +38,7 @@ Prefer [docs/](docs/) and root [README.md](README.md) over inventing behavior.
 - `services/api` — FastAPI `/api/v1/*` over `gold`. Agent notes and SQL style: `services/api/AGENTS.md`
 - `lib/baseline-analytics` — shared Python package (`baseline_analytics`), not a service: the Cube client, the named operations (`CubeAnalytics`), and the one list of named tools (`tools.py`) that both the API's LLM adapter and the MCP server serve. Add or change a tool there, never in `services/api` or `services/mcp`. A uv path dependency of both (editable locally, built into the image)
 - `services/frontend` — Next.js; `NEXT_PUBLIC_API_URL` → API. Agent notes: `services/frontend/AGENTS.md`
+- `services/wow` — post-raid WoW (Warcraft Logs) reports for the owner's guild. Nothing to do with NBA data and never touches Postgres: a one-shot on profile `tools` that host cron runs (`make prod-wow`) to write static HTML to `/opt/nba/wow`, which Caddy serves at `wow.jyablonski.dev` ([features/wow-reports.md](docs/features/wow-reports.md), [0017](docs/decisions/0017-wow-reports-are-static-files.md))
 - `services/mcp` — FastMCP server over Cube: registers every tool in `baseline_analytics.tools` (named wrappers + `query_cube`; no gold SQL); stdio locally, Streamable HTTP in production behind Caddy at `https://<host>/mcp` with `MCP_API_TOKEN`. Not published to the host: a bearer token needs TLS
 - `services/cube` — Cube YAML over gold; required for Ask/MCP (`make up` / Tilt locally). Also runs on the prod overlay, internal only (1 GB `mem_limit`, port 4000 not published)
 - Schemas: `source` (ingest + pipeline gate), `silver` (dbt staging), `gold` (dims/facts)
@@ -46,7 +47,7 @@ Prefer [docs/](docs/) and root [README.md](README.md) over inventing behavior.
 
 ## Python / imports
 
-- Pins: api, scraper, mcp, cube, migrate, ml, `lib/baseline-analytics` → 3.14
+- Pins: api, scraper, mcp, cube, migrate, ml, wow, `lib/baseline-analytics` → 3.14
 - Pins: dbt → 3.13
 - Pytest: `pythonpath = ["src"]` (api and scraper add `"../.."` for the shared `testing` package; migrate has only `"../.."`)
 - Use absolute imports rooted at each service's `src` directory (`from queries import …`), never relative imports
@@ -67,7 +68,7 @@ Gotchas the target names don't tell you:
 - `make prod-release IMAGE_TAG=<sha>` is the rollback path: no rebuild, no Alembic.
 - `prod-release` ends by queueing a `dbt` admin job when `services/dbt` changed since the previously deployed tag (`scripts/queue-dbt-if-changed.sh`); the host runner does the rebuild, not the deploy.
 - `db-restore` / `prod-db-restore` replace the live DB and need `CONFIRM_RESTORE=RESTORE`.
-- Compose profile `tools` holds scraper/dbt/ml; MCP and Cube are on the default stack. No `platform: linux/amd64` pins; bases are multi-arch.
+- Compose profile `tools` holds scraper/dbt/ml/wow; MCP and Cube are on the default stack. No `platform: linux/amd64` pins; bases are multi-arch.
 
 ## Testing
 
@@ -77,4 +78,4 @@ Gotchas the target names don't tell you:
 - dbt: no Python unit tests
 - `make test-dbt` runs Alembic then seeds via `docker-compose.e2e.yml` + `services/dbt/e2e/run.sh`
 - Frontend: Vitest coverage; Playwright e2e separately
-- GitHub Actions (`.github/workflows/ci.yml`) runs `make quality` (pre-commit), `make test-frontend`, `make test-frontend-e2e` (Playwright), `make test-dbt` (dbt e2e), `make test-lib|api|scraper|mcp|cube|ml|migrate` (unit and Testcontainers integration together; `test-lib` is `lib/baseline-analytics`; `test-api` includes the API-vs-Cube parity checks, which start a real Cube container, `make test-parity` to run them alone), and `make test-admin-jobs` (job runner e2e against a real Postgres in its own Compose project) on PR/`main`. Then `images` bakes the `prod` bake group for `linux/arm64` on `ubuntu-24.04-arm` and pushes `:<sha>` + `:latest` to GHCR, and `deploy` SSHs `make prod-deploy IMAGE_PREFIX=… IMAGE_TAG=<sha>`. Both run on push to `main` or `workflow_dispatch` only when `ENABLE_OCI_DEPLOY=true` (never on pull_request). Public host is `baseline.jyablonski.dev`.
+- GitHub Actions (`.github/workflows/ci.yml`) runs `make quality` (pre-commit), `make test-frontend`, `make test-frontend-e2e` (Playwright), `make test-dbt` (dbt e2e), `make test-lib|api|scraper|mcp|cube|ml|migrate|wow` (unit and Testcontainers integration together; `test-lib` is `lib/baseline-analytics`; `test-api` includes the API-vs-Cube parity checks, which start a real Cube container, `make test-parity` to run them alone), and `make test-admin-jobs` (job runner e2e against a real Postgres in its own Compose project) on PR/`main`. Then `images` bakes the `prod` bake group for `linux/arm64` on `ubuntu-24.04-arm` and pushes `:<sha>` + `:latest` to GHCR, and `deploy` SSHs `make prod-deploy IMAGE_PREFIX=… IMAGE_TAG=<sha>`. Both run on push to `main` or `workflow_dispatch` only when `ENABLE_OCI_DEPLOY=true` (never on pull_request). Public host is `baseline.jyablonski.dev`.

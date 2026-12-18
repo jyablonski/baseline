@@ -1,6 +1,6 @@
 .PHONY: up down stop logs \
 	test test-api test-scraper test-mcp test-cube test-ml test-frontend test-frontend-e2e test-dbt \
-	test-migrate test-lib test-parity test-ask-eval \
+	test-migrate test-lib test-parity test-ask-eval test-wow wow wow-report prod-wow \
 	build build-multiarch ensure-buildx-builder remove-buildx-builder sync db-migrate migrate \
 	pipeline-status pipeline-enable pipeline-disable scrape dbt ml ml-train ml-snapshot ml-eval ml-backfill refresh \
 	refresh-daily-once seed-demo seed-demo-clean \
@@ -110,10 +110,10 @@ prod-record-deploy: ## Persist the deployed registry coordinates for cron and on
 
 # `--parallel 1` keeps the Next.js build (2-4GB peak) from racing the others.
 prod-build: ## Build runtime images on this machine (on-box deploy path)
-	DOCKER_TARGET=runtime $(COMPOSE_PROD) build --parallel 1 api frontend migrate mcp cube scraper dbt ml
+	DOCKER_TARGET=runtime $(COMPOSE_PROD) build --parallel 1 api frontend migrate mcp cube scraper dbt ml wow
 
 prod-pull: ## Pull prebuilt runtime images (registry deploy path; needs IMAGE_PREFIX)
-	$(COMPOSE_PROD) pull postgres caddy umami migrate api frontend mcp cube scraper dbt ml
+	$(COMPOSE_PROD) pull postgres caddy umami migrate api frontend mcp cube scraper dbt ml wow
 
 # `compose run` resolves a tag from the local store and never contacts the
 # registry, so a refresh between deploys would otherwise keep running whatever
@@ -174,6 +174,27 @@ prod-ml-snapshot: ## Persist Elo ratings in production so they survive deleting 
 	@test -n "$(IMAGE_PREFIX)" || { echo "prod-ml-snapshot requires IMAGE_PREFIX=ghcr.io/<owner>/ or a $(DEPLOY_ENV) written by prod-release" >&2; exit 1; }
 	$(MAKE) prod-pull-tools
 	COMPOSE="$(COMPOSE_PROD)" $(MAKE) ml-snapshot
+
+# Post-raid WoW reports (docs/features/wow-reports.md). Runs as the calling user,
+# so the HTML is not root-owned; mkdir first, or Docker would create the bind
+# source as root and the run could not write to it.
+WOW_OUT_DIR_HOST ?= ./wow-out
+wow: ## Build new Warcraft Logs raid reports into WOW_OUT_DIR_HOST (default ./wow-out)
+	mkdir -p "$(WOW_OUT_DIR_HOST)"
+	WOW_OUT_DIR_HOST="$(WOW_OUT_DIR_HOST)" $(COMPOSE_RUN_TOOLS) --user "$$(id -u):$$(id -g)" wow python -m main run
+
+wow-report: ## Build one raid report now by code or URL (CODE=...), ignoring the settle window; no Discord post
+	@test -n "$(CODE)" || { echo "wow-report requires CODE=<report code or URL>" >&2; exit 1; }
+	mkdir -p "$(WOW_OUT_DIR_HOST)"
+	WOW_OUT_DIR_HOST="$(WOW_OUT_DIR_HOST)" $(COMPOSE_RUN_TOOLS) --user "$$(id -u):$$(id -g)" wow python -m main build "$(CODE)"
+
+# Cron every 20 minutes (docs/operations.md). Pulls only the wow image, quietly:
+# compose run never pulls, and a rollback's prune can drop tool images.
+prod-wow: ## Build new raid reports into /opt/nba/wow on the deployed registry image
+	@test -n "$(IMAGE_PREFIX)" || { echo "prod-wow requires IMAGE_PREFIX=ghcr.io/<owner>/ or a $(DEPLOY_ENV) written by prod-release" >&2; exit 1; }
+	@test -d /opt/nba/wow || { echo "prod-wow: /opt/nba/wow is missing; mkdir -p /opt/nba/wow as the deploy user" >&2; exit 1; }
+	$(COMPOSE_PROD) pull --quiet wow
+	$(COMPOSE_PROD) --profile tools run --rm --no-deps --user "$$(id -u):$$(id -g)" wow python -m main run
 
 prod-ml-value: ## Production read-only value report (MODEL=, SINCE=, LIVE_ONLY=1 as for ml-value)
 	@test -n "$(IMAGE_PREFIX)" || { echo "prod-ml-value requires IMAGE_PREFIX=ghcr.io/<owner>/ or a $(DEPLOY_ENV) written by prod-release" >&2; exit 1; }
@@ -331,6 +352,7 @@ sync: ## Refresh uv locks for all Python services
 	cd services/mcp && uv lock --python 3.14
 	cd services/cube && uv lock --python 3.14
 	cd services/ml && uv lock --python 3.14
+	cd services/wow && uv lock --python 3.14
 	cd services/dbt && uv lock --python 3.13
 
 db-migrate migrate: ## Apply Alembic source-schema revisions (does not recreate postgres)
@@ -412,7 +434,7 @@ seed-demo-clean: ## Delete everything seed-demo inserted, then rebuild gold
 
 # Every suite runs its integration tests inline: the Testcontainers fixtures skip
 # themselves when Docker is not reachable, so there is nothing to deselect.
-test: test-lib test-api test-scraper test-mcp test-cube test-ml test-migrate test-frontend test-dbt ## Run all automated suites (unit + integration + dbt e2e)
+test: test-lib test-api test-scraper test-mcp test-cube test-ml test-wow test-migrate test-frontend test-dbt ## Run all automated suites (unit + integration + dbt e2e)
 
 test-migrate: ## Alembic unit tests + upgrade head on throwaway Postgres
 	cd services/migrate && uv sync --group dev && uv run pytest
@@ -446,6 +468,9 @@ test-cube: ## Cube schema unit tests with coverage
 
 test-ml: ## ML Elo unit tests with coverage
 	cd services/ml && uv sync --group dev && uv run pytest
+
+test-wow: ## WoW raid report unit tests with coverage (no network)
+	cd services/wow && uv sync --group dev && uv run pytest
 
 test-frontend: ## Frontend unit tests with coverage
 	cd services/frontend && npm install && npm run test:coverage

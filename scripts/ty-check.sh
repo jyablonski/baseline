@@ -23,6 +23,7 @@ PROJECTS=(
   services/cube
   services/ml
   services/migrate
+  services/wow
 )
 
 UV="${UV:-$(command -v uv || true)}"

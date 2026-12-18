@@ -1,0 +1,110 @@
+---
+summary: Post-raid HTML reports for the guild's Warcraft Logs (WoW Forever) raids, built by host cron and served as static files at wow.jyablonski.dev. Not NBA data.
+status: current
+code:
+  - services/wow/
+  - Caddyfile
+  - docker-compose.prod.yml
+related:
+  - docs/decisions/0017-wow-reports-are-static-files.md
+  - docs/operations.md
+  - docs/deployment.md
+---
+
+# WoW raid reports
+
+A side project that shares the VM, Caddy and the CI pipeline with Baseline and nothing else. It never touches Postgres, dbt, Cube, the API or the frontend.
+
+## What users see
+
+`https://wow.jyablonski.dev` (titled "god I miss her Raid Reports") shows the last 10 reports, newest first, with date, title, zone, kills, wipes and players, plus a "last updated" time. Below that, a calendar has one month grid per month from the first report to today, newest first, with each raid on its day (its zone, linking to the report) and today outlined. Each report links to one self-contained HTML page per Warcraft Logs report at `/reports/<YYYYMMDD>_<code>.html`, in the same dark styling. Every table sorts by clicking its header, and hovering a cell shows details. When `DISCORD_WEBHOOK_URL` is set, each newly built report is also posted to Discord with its title, date, kills and wipes, and link.
+
+**Incomplete logs** are marked orange: an "incomplete" badge next to the title in the Last 10 table (hover for why), an orange zone with ⚠ on the calendar, an orange banner at the top of the report listing each reason, and a warning line in the Discord post. A log is flagged when:
+
+- **Logging started mid-pull:** fewer than half the players on the first boss pull have a gear/buff snapshot, which Warcraft Logs records as each pull starts.
+- **The zone's first bosses have no pulls:** using the zone's boss order from Warcraft Logs. Logging may have started late, or the raid may have skipped them, so the banner says both.
+- **It ended mid-pull:** the last boss pull is a wipe and the log ends less than 10 seconds (`END_GRACE_MS`) after it. This also fires when people log off right after a final wipe.
+- **Another upload has more:** another upload of the same raid has a boss pull this one lacks (same boss, starting within 30 seconds, `SAME_PULL_MS`). Typical when one person logged the first half and another the second. Those notes are kept in the manifest and only ever added to: a new upload that shows a built report is missing pulls rebuilds it, and the flag stays after the other upload drops out of the 25 listed reports.
+
+The first three come from `incomplete_notes` in `services/wow/src/analysis.py`, the last from `missing_pulls` in `runner.py`. Bosses the raid didn't kill don't count: that is progress, not a missing log.
+
+A report covers boss pulls only. Dungeon runs logged as encounters (`difficulty == 10`, e.g. UBRS) and trash are left out, except for potion counts (below).
+
+- **Overview:** kills, wipes, boss time, deaths on bosses, deaths without an HP pot while one was ready, and one row per pull linking to that fight on Warcraft Logs.
+- **Consumables:** per player, uptime across the boss pulls they were in for flask, Mongoose, food and juju/firewater, plus one column each for Giants, Greater Arcane, Mageblood (vanilla or Forever's Greater Mageblood), Cleric's, and Phalanx or Fortitude. Any other elixir is listed with its uptime under "Other elixirs". It also shows the share of pulls started with a weapon oil, stone, poison or imbue on the main hand, Windfury Totem procs on boss pulls with a per-minute rate, and HP pot, healthstone, mana pot, rune and other potion counts. Mongoose and Windfury show as missing (red) only for players who want them: Mongoose for agility classes and specs, Windfury for melee.
+- **Boss debuffs:** uptime per pull for Sunder (any stack and 5 stacks), Expose, a combined "5x Sunder or Expose" armor column (they don't stack), Thunder Clap, Curse of the Elements and Faerie Fire. Demo Shout/Roar, other curses, judgements, Hunter's Mark, Winter's Chill and Fire Vulnerability appear only when someone applied them. Below that, each player's casts of those debuffs on boss pulls, with a per-minute rate.
+- **Totems** (marked WIP until totem durations on Forever are confirmed): per shaman, the share of their boss-pull time that Strength of Earth, Grace of Air, Windfury, Mana Spring and Tranquil Air were down (columns only for totems someone dropped), with a per-pull breakdown on hover.
+- **Deaths:** pull, time, the death's order in the pull, killing blow, source, death window (first damage to death; under 2s is red), overkill, and the HP pot status: **potted** (HP pot or healthstone used earlier in the same pull), **pot on CD** (any potion within the 2 minute shared cooldown, Thistle Tea excluded), **no pot** (one was ready and not used) or **wipe**. On a wipe, deaths after the first quarter of the raid has died (at least 2) are wipe deaths and are not counted against anyone. Then totals by player and the top killing blows.
+- **Dispels:** per player by type on boss pulls (pet dispels count for the owner), and what was removed.
+- **Interrupts:** per player across the whole log, trash included, since interrupts rarely happen on bosses, with a count of those on boss pulls and what was interrupted. Only casts that actually stopped a spell count, so an Earth Shock for damage doesn't. Pet kicks count for the owner.
+- **CC:** per player across the whole log, landed / cast for Hammer of Justice, Concussion Blow, Bash, Kidney Shot and Cheap Shot, with total landed and landed on bosses, plus the most-stunned targets. A stun has landed when its debuff appears on the target, so casts on an immune boss or a resisted stun count as cast only. Matched by name, since Forever uses its own spell IDs for some of these. `CC_SPELLS` in `services/wow/src/analysis.py` is the list to extend.
+
+## How it works
+
+One run is one cron tick (`python -m main run`):
+
+1. Get an OAuth token from `WCL_HOST` with the client credentials.
+2. List the guild's 25 most recent reports, with each report's encounter fights.
+3. Skip a report when it has no non-dungeon boss pulls. Group the rest by raid: several raiders may upload (or live-log) the same night, so reports in the same zone whose time ranges overlap are one raid. Wait on a whole raid while any of its uploads' last activity (`endTime`) is less than `WOW_SETTLE_MINUTES` ago, since a still-growing upload may turn out to be the best. Of each raid, keep only the most complete upload: most boss kills, then most boss pulls, then most time on bosses, then the longest log; a tie keeps the one already built so the site doesn't flip between them. Skip it when `manifest.json` already has it with the same `endTime` and the same `REPORT_VERSION`.
+   Only 25 reports are listed, so of two uploads of one raid the earlier (usually the kept one) can drop off the list first. A listed upload that overlaps a built report in the same zone that is no longer listed counts as its duplicate and is never built (manifest entries record `startTime` for this).
+4. When a kept upload replaces another upload of the same raid that is already on the site, that one's page and manifest entry are removed once the replacement is written (step 5), and the raid isn't posted to Discord again.
+5. Build the rest, oldest first. Each page is written to a temp file and renamed into `reports/`, so Caddy never serves a half-written page. The manifest is saved after every report.
+6. Rewrite `index.html` from the manifest, even if the run stopped early.
+7. Post each **new** report (not a rebuild) to Discord. A failed post is logged and the run carries on.
+
+Consumable uptime comes from one aliased GraphQL request of per-`abilityID` Buffs tables, since those count buffs applied before the pull and raw events don't. That relies on the snapshot of gear and auras the log takes at each pull (`CombatantInfo`). A pull without one, usually because logging started mid-pull, shows no buff applied before it, so a player's uptime leaves out any pull they have no snapshot for. With no snapshot at all, every pull counts. Potion, healthstone and rune counts come from cast events over the whole log.
+
+A report rebuilds by itself when its log gets longer (a later upload moves `endTime`) or when `REPORT_VERSION` in `services/wow/src/report.py` is bumped, which rebuilds every report in the manifest on the next tick. Rebuilds don't post to Discord. Reports that drop out of the guild's latest 25 stay on the site.
+
+`manifest.json` is keyed by report code: `endTime`, `report_version`, `built_at`, `title`, `zone`, `date`, `kills`, `wipes`, `pulls`, `players` and `path`. It is served too, which is harmless since everything in it is on Warcraft Logs already.
+
+**Throttling.** When Warcraft Logs answers "no database points remaining" (or HTTP 429), the run stops with one log line saying when points reset, and exits 0. Refused requests still cost points, so it never retries. Whatever was built before that is in the manifest, and the next tick picks up the rest. Any other failure exits non-zero.
+
+## Surfaces
+
+- `https://wow.jyablonski.dev`: Caddy's `wow.jyablonski.dev` block serves `/opt/nba/wow` (mounted read-only at `/srv/wow`) with `file_server`. No directory browsing; `index.html` is the listing.
+- `make wow`: local run through the `tools` profile into `./wow-out` (or `WOW_OUT_DIR_HOST=<dir> make wow`), as the calling user.
+- `make wow-report CODE=<code or URL>`: build one report now, ignoring the settle window and the manifest, then update the manifest and index. Never posts to Discord, so a later tick treats it as already built and won't post it either. Handy for a log that is still uploading or after editing the rules. It ignores duplicate grouping too, so if it built the less complete upload of a raid, the next tick replaces it with the better one.
+- `make prod-wow`: production run on the deployed `nba-wow` image into `/opt/nba/wow`, from host cron every 20 minutes ([operations.md](../operations.md#scheduling)).
+
+## Knobs
+
+| Variable              | Default                      | Purpose                                                                        |
+| --------------------- | ---------------------------- | ------------------------------------------------------------------------------ |
+| `WCL_CLIENT_ID`       | required                     | Warcraft Logs API client (client credentials)                                  |
+| `WCL_CLIENT_SECRET`   | required                     | Its secret. Never logged                                                       |
+| `WCL_GUILD_ID`        | required                     | The number in `https://forever.warcraftlogs.com/guild/id/<id>`                 |
+| `WCL_HOST`            | `forever.warcraftlogs.com`   | API host; guild lookups only work on the guild's own subdomain                 |
+| `WOW_SETTLE_MINUTES`  | `60`                         | Quiet time after a log's last activity before it is built                      |
+| `WOW_PUBLIC_URL`      | `https://wow.jyablonski.dev` | Base of the links posted to Discord                                            |
+| `WOW_TIMEZONE`        | `America/New_York`           | Report dates and file names, so an evening raid isn't dated the next day (UTC) |
+| `DISCORD_WEBHOOK_URL` | unset (no posts)             | One post per new report. A credential: never logged                            |
+| `WOW_OUT_DIR`         | `/out` in the image          | Where the site is written; Compose mounts the host directory there             |
+
+Reports appear about `WOW_SETTLE_MINUTES` plus up to 20 minutes after the last pull. Lowering the settle time is safe: a log that grows afterwards rebuilds anyway.
+
+## Invariants
+
+- No long-running container and no web server of its own: cron writes files and Caddy serves them ([0017](../decisions/0017-wow-reports-are-static-files.md)).
+- Every write to the output directory is atomic (temp file + rename).
+- A run never fails because of Discord, and a throttle is not a failure.
+- Discord posts never ping anyone: the title comes from whoever uploaded the log, so posts send `allowed_mentions` with nothing allowed and an "@everyone" title stays plain text.
+- Tokens, the client secret and the webhook URL are never logged. Discord errors log only the HTTP status or exception type, because a requests error message contains the URL.
+- No database tables; the manifest is the only state.
+
+## Gotchas
+
+- **Council fights** (several bosses up at once) count a debuff as up when any boss has it.
+- **Potion counts cover the whole log**, trash included. Only the death "potted" check is limited to the pull.
+- **Matching is by name**, because Forever adds custom consumables with new spell IDs (Flask of Natural Aggression, Major Frenzy Potion, …). Anything named "Flask of …" or containing "Elixir" is picked up, and so is any cast with the word "Potion" (so "Satchel of Potions" is not). Greater protection potions are matched by ID, since their cast name clashes with the priest buff. To track more, edit the tables at the top of `services/wow/src/analysis.py` (`FLASKS`, `ELIXIRS`, `FOODS`, `OTHER_BUFFS`, `OTHER_POTIONS`, `BOSS_DEBUFFS`, …), add a test case, and bump `REPORT_VERSION` so existing reports pick it up.
+- **Totems come from casts, not buffs.** Forever's combat log has no aura for any totem buff (Strength of Earth, Grace of Air, Mana Spring, …) on the players it covers; Battle Shout and other party buffs are logged normally. So the Totems table times each totem from the shaman's cast, including casts before the pull, until it expires, another totem of the same element replaces it, Totemic Recall, or the shaman dies. Forever's **Totemic Call** restarts the timer on every totem the shaman still has down. Totems that last 2 minutes in vanilla are taken as **5 minutes** (`FOREVER_LONG`); shorter ones such as Mana Spring keep vanilla's duration, unverified, so their numbers may read low. A pull without a gear/buff snapshot (logging started mid-pull) is left out and shows n/a on hover, as for consumable uptime. It can't show who was in range or in the shaman's group, or a totem the boss killed. Durations and elements live in `TOTEMS` in `services/wow/src/analysis.py`.
+- **How the totem model was checked.** Windfury procs prove a Windfury Totem was up, so they were used to fit the model on the two December 2026 raids (Hyjal Summit, Barrow Deeps). With vanilla's 2 minutes, a third of procs fell in time the model called "down". Totemic Call refreshing plus a duration of 4 minutes or more explains every proc; 3 minutes doesn't. Nothing in the log separates 4 minutes from 5, hence the WIP badge. Re-run that check if Forever changes totems.
+- **Windfury is procs, not uptime.** Forever's combat log has no Windfury Totem aura on the melee it buffs (the Buffs table never lists it). The only trace is the extra-attack hits, logged as damage under the totem's buff spell ("Windfury Totem", e.g. 10610). So the report counts each player's procs on boss pulls; a melee player outside a Windfury group gets none. Procs per minute also rise with attack speed and extra yellow attacks, so compare players of the same spec. The enhancement shaman's own Windfury Weapon imbue is a separate ability and is not counted.
+- `/opt/nba/wow` must exist and belong to the deploy user. If it is missing, `prod-wow` refuses to run rather than letting Docker create it as root.
+- The site has no auth. Reports only hold data that is already public on Warcraft Logs. To restrict it later, add Caddy `basic_auth` to the `wow.jyablonski.dev` block.
+
+## Out of scope
+
+- Database tables, API routes or frontend pages for this data.
+- Reports for other guilds.
+- Trash analysis, DPS/HPS meters and parses, which Warcraft Logs already shows.

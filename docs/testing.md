@@ -13,6 +13,7 @@ Every suite runs from the repo root through `make`. `make test` runs all of them
 | `make test-mcp`          | FastMCP server wiring over the shared tools  | no                           |
 | `make test-cube`         | Cube schema definitions                      | no                           |
 | `make test-ml`           | Elo and logit scoring                        | no                           |
+| `make test-wow`          | WoW raid reports: rules, HTML, pipeline      | no                           |
 | `make test-frontend`     | Next.js components and lib (Vitest)          | no                           |
 | `make test-frontend-e2e` | Browser journeys (Playwright)                | no                           |
 | `make test-dbt`          | silver/gold models end to end                | yes                          |

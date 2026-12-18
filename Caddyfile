@@ -50,6 +50,18 @@ stats.jyablonski.dev {
 	reverse_proxy umami:3000
 }
 
+# Post-raid WoW reports (docs/features/wow-reports.md); nothing to do with
+# Baseline. Read-only static files that the host cron job (`make prod-wow`)
+# writes to /opt/nba/wow, mounted here at /srv/wow — there is no wow server to
+# proxy to (docs/decisions/0017-wow-reports-are-static-files.md). Needs a
+# grey-cloud DNS record pointing at this VM; the certificate comes over HTTP-01
+# on :80 like the hosts above. No `browse`: index.html is the listing.
+wow.jyablonski.dev {
+	encode gzip zstd
+	root * /srv/wow
+	file_server
+}
+
 # Legacy hostname. Kept here rather than as a Cloudflare Bulk Redirect so the
 # rule is version-controlled beside the site it points at.
 #

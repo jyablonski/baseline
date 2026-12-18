@@ -50,12 +50,12 @@ function "tags" {
 }
 
 group "default" {
-  targets = ["api", "frontend", "scraper", "dbt", "ml", "mcp", "cube", "migrate"]
+  targets = ["api", "frontend", "scraper", "dbt", "ml", "mcp", "cube", "migrate", "wow"]
 }
 
 # What docker-compose.prod.yml actually runs. CI builds only this group.
 group "prod" {
-  targets = ["api", "frontend", "migrate", "mcp", "cube", "scraper", "dbt", "ml"]
+  targets = ["api", "frontend", "migrate", "mcp", "cube", "scraper", "dbt", "ml", "wow"]
 }
 
 target "_common" {
@@ -105,6 +105,13 @@ target "ml" {
   inherits = ["_common"]
   context  = "./services/ml"
   tags     = tags("nba-ml")
+}
+
+# Post-raid WoW reports; a cron one-shot, not part of the live site.
+target "wow" {
+  inherits = ["_common"]
+  context  = "./services/wow"
+  tags     = tags("nba-wow")
 }
 
 target "mcp" {

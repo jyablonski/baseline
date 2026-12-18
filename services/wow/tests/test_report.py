@@ -1,0 +1,300 @@
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+from conftest import FakeClient
+
+from analysis import ARMOR, FOREVER_LONG, SUNDER_FULL
+from report import NoBossPulls, Report, fetch_events, fight_label
+
+TZ = ZoneInfo("America/New_York")
+
+
+@pytest.fixture
+def report(fake_client):
+    r = Report(fake_client, "ABC123", TZ)
+    r.load()
+    return r
+
+
+def test_dungeon_fights_excluded(report):
+    assert sorted(report.fights) == [1, 2]
+    assert report.summary() == {
+        "title": "Hyjal Tuesday",
+        "zone": "Hyjal Summit",
+        "date": "2025-12-06",
+        "kills": 1,
+        "wipes": 1,
+        "pulls": 2,
+        "players": 4,
+        "incomplete": [],
+    }
+
+
+def test_no_boss_pulls_raises(raid):
+    for f in raid["meta"]["reportData"]["report"]["fights"]:
+        f["difficulty"] = 10
+    with pytest.raises(NoBossPulls):
+        Report(FakeClient(raid), "ABC123", TZ)
+
+
+def test_roles_take_the_most_played_spec(report):
+    assert report.players[1]["role"] == "Tank"
+    assert report.players[2] == {
+        "name": "Healz",
+        "class": "Priest",
+        "role": "Healer",
+        "spec": "Holy",
+    }
+
+
+def test_boss_debuffs_only_on_the_boss(report):
+    assert report.debuffs[1, "Sunder Armor"] == [(110_000, 350_000)]
+    assert report.debuffs[1, SUNDER_FULL] == [(150_000, 350_000)]
+    assert report.debuffs[2, "Expose Armor"] == [(500_000, 600_000)]
+    assert report.debuffs[2, ARMOR] == [(500_000, 600_000)]
+    assert report.debuff_casts == {(1, "Sunder Armor"): 2}
+
+
+def test_consumable_uptime_and_counts(report):
+    # Tanky was in both pulls (500s) and flasked for all of it; fed for 250s of it.
+    assert report.uptime(1, "Flask") == 1
+    assert report.uptime(1, "Food") == 0.5
+    assert report.labels(1, "Flask") == ["Titans"]
+    assert report.uptime(4, "Flask") == 0
+    assert [c["kind"] for c in report.consumable_casts[3]] == ["HP Pot", "Other Pot"]
+    # Windfury: procs on boss pulls only (the dungeon hit is dropped).
+    assert report.wf_procs == {3: 3}
+    # Elixir groups: one label or a set of them.
+    assert report.uptime(1, "Elixir", {"Giants"}) == 1
+    assert report.uptime(2, "Elixir", "Greater Mageblood") == 0.2
+    assert report.weapon_buffed == {1: 1}
+    assert {p: len(f) for p, f in report.snapshot_fights.items()} == {1: 2, 3: 1}
+
+
+def test_deaths_statuses(report):
+    statuses = [(d["pid"], d["status"]) for d in report.deaths]
+    # The dungeon death (fight 3) is dropped; the third death on a 4-player wipe is the wipe.
+    assert statuses == [(3, "used"), (4, "missed"), (2, "cd"), (1, "wipe")]
+
+
+def test_render_has_every_section_and_links_the_report(report):
+    html = report.render(datetime(2025, 12, 7, 3, 0, tzinfo=UTC))
+    for section in ("overview", "consumables", "debuffs", "deaths", "dispels", "interrupts"):
+        assert f'id="{section}"' in html
+    assert "https://forever.warcraftlogs.com/reports/ABC123#fight=2" in html
+    assert "{code}" not in html
+    assert "wipe 35%" in html
+    assert "generated 2025-12-06 22:00 EST" in html
+    # Pet dispel and kick are credited to the warlock.
+    assert "Spell Lock ×1" in html
+    assert "Offensive" in html and "Unholy Frenzy" in html
+    assert '<a class="home-btn" href="../">← Back to home</a>' in html
+
+
+def test_render_escapes_names(raid):
+    raid["meta"]["reportData"]["report"]["masterData"]["actors"][0]["name"] = "<b>x</b>"
+    r = Report(FakeClient(raid), "ABC123", TZ)
+    r.load()
+    html = r.render(datetime.now(UTC))
+    assert "<b>x</b>" not in html and "&lt;b&gt;x&lt;/b&gt;" in html
+
+
+def test_empty_report_sections_render(raid):
+    for key in ("Casts", "Debuffs", "Dispels", "Interrupts", "CombatantInfo"):
+        raid["events"][key] = []
+    raid["deaths"]["reportData"]["report"]["table"]["data"]["entries"] = []
+    raid["buffs"]["reportData"]["report"]["table"]["data"]["auras"] = []
+    r = Report(FakeClient(raid), "ABC123", TZ)
+    r.load()
+    assert "Nothing recorded." in r.render(datetime.now(UTC))
+
+
+def test_fight_label_uses_the_code_passed_in():
+    kill = {"id": 4, "name": "Boss", "kill": True}
+    assert 'reports/XYZ#fight=4"' in fight_label(kill, "XYZ", "h.example")
+    wipe = {"id": 5, "name": "Boss", "kill": False, "fightPercentage": None}
+    assert "wipe 0%" in fight_label(wipe, "XYZ", "h.example")
+
+
+def test_fetch_events_follows_pages():
+    pages = iter(
+        [
+            {"data": [{"n": 1}], "nextPageTimestamp": 500},
+            {"data": [{"n": 2}], "nextPageTimestamp": None},
+        ]
+    )
+    starts = []
+
+    class Paged:
+        def gql(self, query, variables):
+            starts.append(variables["s"])
+            return {"reportData": {"report": {"events": next(pages)}}}
+
+    out = fetch_events(Paged(), "C", "Casts", span=(0, 1000))
+    assert out == [{"n": 1}, {"n": 2}]
+    assert starts == [0, 500]
+
+
+def test_uptime_leaves_out_pulls_without_a_snapshot(report):
+    # Stabby has a snapshot for pull 1 only, so pull 2 (where the log shows nothing
+    # applied before it) is not counted against him.
+    assert report.snapshot_fights[3] == {1}
+    assert report.uptime(3, "Mongoose") == 1
+    assert report.uptime(3, "Elixir", "Greater Agility") == 0.5
+    # No snapshot at all (Healz): every pull counts.
+    assert report.uptime(2, "Elixir", "Greater Mageblood") == 0.2
+
+
+def test_consumables_columns(report):
+    html = report.section_consumables()
+    for head in (
+        "Giants",
+        "Greater Arcane",
+        "Mageblood",
+        "Cleric&#x27;s",
+        "Phalanx/Fort",
+        "Other elixirs",
+        "Windfury procs",
+    ):
+        assert f"<th>{head}</th>" in html
+    assert "Greater Agility 50%" in html
+    assert "3 <span class='small'>0.4/min</span>" in html
+    # Tanky is melee with no procs: a red zero.
+    assert '<td data-sort="0" class="bad">0</td>' in html
+
+
+def test_totems_section(raid):
+    report = raid["meta"]["reportData"]["report"]
+    report["masterData"]["actors"].append(
+        {"id": 5, "name": "Totemz", "type": "Player", "subType": "Shaman", "petOwner": None}
+    )
+    report["masterData"]["abilities"] += [
+        {"gameID": 25361, "name": "Strength of Earth Totem"},
+        {"gameID": 10497, "name": "Mana Spring Totem"},
+    ]
+    for f in report["fights"]:
+        f["friendlyPlayers"].append(5)
+    raid["events"]["Casts"] += [
+        # Strength of Earth dropped 20s before pull 1 (100s-400s): up until 380s.
+        {"timestamp": 80_000, "type": "cast", "sourceID": 5, "abilityGameID": 25361},
+        {"timestamp": 500_000, "type": "cast", "sourceID": 5, "abilityGameID": 10497, "fight": 2},
+        # A non-shaman casting a totem spell is ignored.
+        {"timestamp": 100_000, "type": "cast", "sourceID": 1, "abilityGameID": 25361, "fight": 1},
+    ]
+    r = Report(FakeClient(raid), "ABC123", TZ)
+    r.load()
+    assert r.totems == {
+        (5, "Strength of Earth Totem"): [(80_000, 80_000 + FOREVER_LONG)],
+        (5, "Mana Spring Totem"): [(500_000, 560_000)],
+    }
+    html = r.section_totems()
+    assert "<th>Strength of Earth</th>" in html and "<th>Mana Spring</th>" in html
+    assert '<h2>Totems <span class="wip"' in html
+    assert "<th>Windfury</th>" not in html
+    # SoE: 280s of 500s; Mana Spring: 60s of 500s.
+    assert 'title="Rage Winterchill 93%, Anetheron 0%">56%' in html
+    assert 'title="Rage Winterchill 0%, Anetheron 30%">12%' in html
+    assert 'href="#totems"' in r.render(datetime.now(UTC))
+
+
+def test_totems_section_without_shamans(report):
+    assert "Nothing recorded." in report.section_totems()
+
+
+def test_interrupts_cover_trash_and_count_boss_pulls(report):
+    html = report.section_interrupts()
+    # Stabby: one kick on a boss pull, one on trash.
+    assert "Kick ×2" in html
+    assert '<td data-sort="2">2</td><td data-sort="1">1</td>' in html
+    assert "Frostbolt" in html
+
+
+def test_cc_landed_over_cast(report):
+    html = report.section_cc()
+    assert "<th>Hammer of Justice</th><th>Kidney Shot</th><th>Landed</th><th>On bosses</th>" in html
+    # Tanky: 2 HoJ cast, 1 landed (on trash, via Forever's debuff ID); none on bosses.
+    assert (
+        '<td data-sort="1" title="1 landed of 2 cast">1<span class=\'small\'>/2</span></td>' in html
+    )
+    # Stabby: Kidney Shot landed on the boss.
+    assert "1 landed of 1 cast" in html
+    assert '<td>Ghoul</td><td data-sort="1">1</td>' in html
+    assert "<td>Rage Winterchill</td>" in html
+    assert 'href="#cc">CC</a>' in report.render(datetime.now(UTC))
+
+
+def test_cc_without_any_casts(raid):
+    raid["meta"]["reportData"]["report"]["masterData"]["abilities"] = [
+        a
+        for a in raid["meta"]["reportData"]["report"]["masterData"]["abilities"]
+        if a["name"] not in ("Hammer of Justice", "Kidney Shot")
+    ]
+    r = Report(FakeClient(raid), "ABC123", TZ)
+    r.load()
+    assert "Nothing recorded." in r.section_cc()
+
+
+def test_totems_leave_out_pulls_without_a_snapshot(raid):
+    report = raid["meta"]["reportData"]["report"]
+    report["masterData"]["actors"].append(
+        {"id": 5, "name": "Totemz", "type": "Player", "subType": "Shaman", "petOwner": None}
+    )
+    report["masterData"]["abilities"].append({"gameID": 25361, "name": "Strength of Earth Totem"})
+    for f in report["fights"]:
+        f["friendlyPlayers"].append(5)
+    raid["events"]["Casts"].append(
+        {"timestamp": 500_000, "type": "cast", "sourceID": 5, "abilityGameID": 25361, "fight": 2}
+    )
+    # Totemz has a snapshot for pull 2 only: pull 1 started before logging did.
+    raid["events"]["CombatantInfo"].append(
+        {"timestamp": 500_000, "type": "combatantinfo", "sourceID": 5, "fight": 2, "gear": []}
+    )
+    r = Report(FakeClient(raid), "ABC123", TZ)
+    r.load()
+    assert 'title="Rage Winterchill n/a, Anetheron 100%">100%' in r.section_totems()
+
+
+def test_totems_end_when_the_shaman_dies_on_trash(raid):
+    report = raid["meta"]["reportData"]["report"]
+    report["masterData"]["actors"].append(
+        {"id": 5, "name": "Totemz", "type": "Player", "subType": "Shaman", "petOwner": None}
+    )
+    report["masterData"]["abilities"].append({"gameID": 25361, "name": "Strength of Earth Totem"})
+    for f in report["fights"]:
+        f["friendlyPlayers"].append(5)
+    raid["events"]["Casts"].append(
+        {"timestamp": 80_000, "type": "cast", "sourceID": 5, "abilityGameID": 25361}
+    )
+    # Died on trash just before pull 1 (100s), so the totem is gone for it.
+    raid["events"]["Deaths"] = [
+        {"timestamp": 90_000, "type": "death", "targetID": 5},
+        {"timestamp": 95_000, "type": "death", "targetID": 1},
+    ]
+    r = Report(FakeClient(raid), "ABC123", TZ)
+    r.load()
+    assert r.totems == {(5, "Strength of Earth Totem"): [(80_000, 90_000)]}
+
+
+def test_whole_log_has_no_banner(report):
+    assert 'class="incomplete"' not in report.render(datetime.now(UTC))
+
+
+def test_incomplete_log_banner_and_summary(raid):
+    raid["meta"]["reportData"]["report"]["zone"]["encounters"] = [
+        {"id": 617, "name": "Trash <Gauntlet>"},
+        {"id": 618, "name": "Rage Winterchill"},
+        {"id": 619, "name": "Anetheron"},
+    ]
+    note = "Another upload of this raid (XYZ) has 1 boss pull this one is missing: Azgalor."
+    r = Report(FakeClient(raid), "ABC123", TZ, upload_notes=[note])
+    r.load()
+    assert r.summary()["incomplete"] == [
+        "No pulls on Trash <Gauntlet>, the zone's first boss: logging may have started late, "
+        "or the raid skipped them.",
+        "Another upload of this raid (XYZ) has 1 boss pull this one is missing: Azgalor.",
+    ]
+    html = r.render(datetime.now(UTC))
+    assert '<div class="incomplete"><b>Incomplete log.</b>' in html
+    assert "<li>No pulls on Trash &lt;Gauntlet&gt;" in html
+    assert "(XYZ) has 1 boss pull" in html
