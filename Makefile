@@ -188,8 +188,9 @@ wow-report: ## Build one raid report now by code or URL (CODE=...), ignoring the
 	mkdir -p "$(WOW_OUT_DIR_HOST)"
 	WOW_OUT_DIR_HOST="$(WOW_OUT_DIR_HOST)" $(COMPOSE_RUN_TOOLS) --user "$$(id -u):$$(id -g)" wow python -m main build "$(CODE)"
 
-# Cron every 20 minutes (docs/operations.md). Pulls only the wow image, quietly:
-# compose run never pulls, and a rollback's prune can drop tool images.
+# Cron on raid nights, and the /admin wow job (docs/operations.md).
+# Pulls only the wow image, quietly: compose run never pulls, and a rollback's
+# prune can drop tool images.
 prod-wow: ## Build new raid reports into /opt/nba/wow on the deployed registry image
 	@test -n "$(IMAGE_PREFIX)" || { echo "prod-wow requires IMAGE_PREFIX=ghcr.io/<owner>/ or a $(DEPLOY_ENV) written by prod-release" >&2; exit 1; }
 	@test -d /opt/nba/wow || { echo "prod-wow: /opt/nba/wow is missing; mkdir -p /opt/nba/wow as the deploy user" >&2; exit 1; }

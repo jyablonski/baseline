@@ -89,14 +89,14 @@ Seven cron entries on the VM. None of this starts with `make up`.
 *     * * * * cd /opt/nba && make prod-admin-jobs >> /opt/nba/logs/admin-jobs.log 2>&1
 0 17  * * * cd /opt/nba && make prod-db-backup >> /opt/nba/logs/backup.log 2>&1
 0 15  * * 0 cd /opt/nba && make db-restore-test >> /opt/nba/logs/restore-test.log 2>&1
-*/20 * * * * cd /opt/nba && flock -n /tmp/nba-wow.lock make prod-wow >> /opt/nba/logs/wow.log 2>&1
+*/20 4-9 * * 3,4 cd /opt/nba && flock -n /tmp/nba-wow.lock make prod-wow >> /opt/nba/logs/wow.log 2>&1
 ```
 
 The refresh stays on 12:00 UTC all year; `/about` shows it in the reader's time zone (Eastern by default), so its local time moves with daylight saving. The page reads the hour from `DAILY_REFRESH_UTC_HOUR` in `services/frontend/src/lib/timezones.ts`: change it with the crontab, along with the hand-maintained `source.scrape_pipeline.daily_refresh_utc`.
 
 **Always use the `make prod-*` targets, never raw `docker compose`.** Without `IMAGE_PREFIX`/`IMAGE_TAG` the overlay resolves bare `nba-*:latest`, which does not exist on the box — so Compose silently _builds_ it from the working tree instead of failing. `make refresh` has the same trap. `/opt/nba/logs/` must also exist, or cron's redirect fails before `make` runs.
 
-The last entry builds the guild's WoW raid reports for `wow.jyablonski.dev` ([features/wow-reports.md](features/wow-reports.md)). It has nothing to do with the NBA pipeline: its own lock, so it never waits on or blocks the refresh, and no database. `/opt/nba/wow` must exist and belong to the deploy user, or `prod-wow` refuses to run. A Warcraft Logs throttle exits 0 and the next tick carries on.
+The last entry builds the guild's WoW raid reports for `wow.jyablonski.dev` ([features/wow-reports.md](features/wow-reports.md)). It runs only on raid nights: the guild raids Tuesday and Wednesday, 6 to 9 pm Pacific, and the VM's cron is UTC, so 04:00 to 09:40 UTC on Wednesday and Thursday covers the hours after the raid in both standard and daylight time ([0018](decisions/0018-wow-reports-on-raid-nights-and-from-admin.md)). Any other time, use the "Build WoW reports" button in `/admin`. It has nothing to do with the NBA pipeline: its own lock, so it never waits on or blocks the refresh, and no database. `/opt/nba/wow` must exist and belong to the deploy user, or `prod-wow` refuses to run. A Warcraft Logs throttle exits 0 and the next tick carries on.
 
 `TRIGGER=scheduled` on the refresh entry is what makes `/admin` show that run's trigger as `scheduled`. Everything else records `manual`: a refresh or `make dbt` run by hand, and the `/admin` buttons (they reach `make` through `prod-admin-jobs`, which does not pass it).
 
@@ -151,15 +151,15 @@ To block an account: `UPDATE source.users SET status = 'blocked' WHERE user_id =
 
 ## Admin jobs
 
-The console queues work into `source.admin_jobs` and `scripts/admin-job-runner.sh` runs it on the host — four types: `scrape`, `dbt`, `ml`, `refresh`. The API cannot execute jobs itself: it has no Docker socket, and giving a publicly reachable process one would be root-equivalent on the box. It only ever inserts a row.
+The console queues work into `source.admin_jobs` and `scripts/admin-job-runner.sh` runs it on the host — five types: `scrape`, `dbt`, `ml`, `refresh`, and `wow` (`make prod-wow`, the WoW raid reports). The API cannot execute jobs itself: it has no Docker socket, and giving a publicly reachable process one would be root-equivalent on the box. It only ever inserts a row.
 
 What the runner guarantees:
 
 - **One job at a time**, enforced by a partial unique index. A second request gets 409.
-- **Never overlaps the daily refresh** — it shares the same `flock`. A busy lock re-queues the job rather than failing it.
+- **Never overlaps the daily refresh** — it shares the same `flock`. A busy lock re-queues the job rather than failing it. A `wow` job also takes the wow cron's lock (`/tmp/nba-wow.lock`), so it never overlaps a raid-night tick either. The flip side, true of every job: one still running at 12:00 UTC makes the refresh cron skip (`flock -n`), and the hourly catch-up from 13:00 re-runs it.
 - **Abandoned jobs are reaped.** A runner killed mid-job would otherwise leave its row `running` forever, wedging the queue. Before claiming, it fails any `running` row whose lock is free and older than `STALE_JOB_GRACE` (default 5 minutes).
 
-The buttons only work on the prod overlay, which sets `ADMIN_JOBS_ENABLED=true` on the frontend. Anywhere else (Tilt, `make up`) they are disabled and the server action refuses to queue: nothing drains the queue locally, and the runner only maps jobs to `prod-*` targets. Run `make scrape` / `make dbt` / `make ml` / `make refresh-daily-once` directly instead.
+The buttons only work on the prod overlay, which sets `ADMIN_JOBS_ENABLED=true` on the frontend. Anywhere else (Tilt, `make up`) they are disabled and the server action refuses to queue: nothing drains the queue locally, and the runner only maps jobs to `prod-*` targets. Run `make scrape` / `make dbt` / `make ml` / `make refresh-daily-once` / `make wow` directly instead.
 
 **Deploys queue dbt when its SQL changed.** The last step of `prod-release` runs `scripts/queue-dbt-if-changed.sh`, which diffs `services/dbt` (minus `e2e/`) between the tag prod was running (read from `.env.deploy` before the release rewrites it) and the one just deployed. On a change it inserts a `dbt` job requested by `deploy <sha>`, so the runner rebuilds gold with `--full-refresh` within a minute, under the same lock and visible in `/admin` like a button press. Because it compares against the last _deployed_ commit, dbt changes from pushes that never deployed still count, and a rollback across a dbt change rebuilds too. If the previous tag is missing or not a commit in the checkout it queues anyway. If another job is already pending it does not queue (a still-queued `dbt` job covers it) and prints a warning in the deploy log, without failing the deploy: re-run dbt from `/admin` once that job finishes.
 

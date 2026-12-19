@@ -1,5 +1,5 @@
 ---
-summary: Post-raid HTML reports for the guild's Warcraft Logs (WoW Forever) raids, built by host cron and served as static files at wow.jyablonski.dev. Not NBA data.
+summary: Post-raid HTML reports for the guild's Warcraft Logs (WoW Forever) raids, built by host cron on raid nights (or from a button in `/admin`) and served as static files at wow.jyablonski.dev. Not NBA data.
 status: current
 code:
   - services/wow/
@@ -7,6 +7,8 @@ code:
   - docker-compose.prod.yml
 related:
   - docs/decisions/0017-wow-reports-are-static-files.md
+  - docs/decisions/0018-wow-reports-on-raid-nights-and-from-admin.md
+  - docs/features/admin.md
   - docs/operations.md
   - docs/deployment.md
 ---
@@ -41,7 +43,7 @@ A report covers boss pulls only. Dungeon runs logged as encounters (`difficulty 
 
 ## How it works
 
-One run is one cron tick (`python -m main run`):
+One run is one cron tick or one press of the `/admin` button (`python -m main run`):
 
 1. Get an OAuth token from `WCL_HOST` with the client credentials.
 2. List the guild's 25 most recent reports, with each report's encounter fights.
@@ -65,7 +67,8 @@ A report rebuilds by itself when its log gets longer (a later upload moves `endT
 - `https://wow.jyablonski.dev`: Caddy's `wow.jyablonski.dev` block serves `/opt/nba/wow` (mounted read-only at `/srv/wow`) with `file_server`. No directory browsing; `index.html` is the listing.
 - `make wow`: local run through the `tools` profile into `./wow-out` (or `WOW_OUT_DIR_HOST=<dir> make wow`), as the calling user.
 - `make wow-report CODE=<code or URL>`: build one report now, ignoring the settle window and the manifest, then update the manifest and index. Never posts to Discord, so a later tick treats it as already built and won't post it either. Handy for a log that is still uploading or after editing the rules. It ignores duplicate grouping too, so if it built the less complete upload of a raid, the next tick replaces it with the better one.
-- `make prod-wow`: production run on the deployed `nba-wow` image into `/opt/nba/wow`, from host cron every 20 minutes ([operations.md](../operations.md#scheduling)).
+- `make prod-wow`: production run on the deployed `nba-wow` image into `/opt/nba/wow`. Host cron runs it every 20 minutes from 04:00 to 09:40 UTC on Wednesday and Thursday, the hours after the guild's Tuesday and Wednesday raids, 6 to 9 pm Pacific ([operations.md](../operations.md#scheduling), [0018](../decisions/0018-wow-reports-on-raid-nights-and-from-admin.md)).
+- **Build WoW reports** in `/admin` (admin only): queues a `wow` admin job, which the host runner turns into `make prod-wow` within a minute. Exactly a cron tick: the settle window still applies, so pressing it right after the last pull builds nothing until the log has been quiet for `WOW_SETTLE_MINUTES`, and new reports are posted to Discord. Use it for a raid on another night, or to not wait for the next tick.
 
 ## Knobs
 
@@ -81,16 +84,16 @@ A report rebuilds by itself when its log gets longer (a later upload moves `endT
 | `DISCORD_WEBHOOK_URL` | unset (no posts)             | One post per new report. A credential: never logged                            |
 | `WOW_OUT_DIR`         | `/out` in the image          | Where the site is written; Compose mounts the host directory there             |
 
-Reports appear about `WOW_SETTLE_MINUTES` plus up to 20 minutes after the last pull. Lowering the settle time is safe: a log that grows afterwards rebuilds anyway.
+On raid nights reports appear about `WOW_SETTLE_MINUTES` plus up to 20 minutes after the last pull; any other night, only once someone presses the button. Lowering the settle time is safe: a log that grows afterwards rebuilds anyway.
 
 ## Invariants
 
-- No long-running container and no web server of its own: cron writes files and Caddy serves them ([0017](../decisions/0017-wow-reports-are-static-files.md)).
+- No long-running container and no web server of its own: cron or an admin job writes files and Caddy serves them ([0017](../decisions/0017-wow-reports-are-static-files.md), [0018](../decisions/0018-wow-reports-on-raid-nights-and-from-admin.md)).
 - Every write to the output directory is atomic (temp file + rename).
 - A run never fails because of Discord, and a throttle is not a failure.
 - Discord posts never ping anyone: the title comes from whoever uploaded the log, so posts send `allowed_mentions` with nothing allowed and an "@everyone" title stays plain text.
 - Tokens, the client secret and the webhook URL are never logged. Discord errors log only the HTTP status or exception type, because a requests error message contains the URL.
-- No database tables; the manifest is the only state.
+- No database tables; the manifest is the only state. The `/admin` button's job row lives in `source.admin_jobs`, which the runner reads, never the wow service.
 
 ## Gotchas
 

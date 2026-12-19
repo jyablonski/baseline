@@ -22,6 +22,9 @@ cd "$ROOT"
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-nba}"
 COMPOSE="${COMPOSE:-docker compose}"
 LOCK_FILE="${LOCK_FILE:-/tmp/nba-refresh.lock}"
+# The raid-night wow cron's own lock (docs/operations.md). A `wow` job takes it
+# too, so a button press and a cron tick never write the manifest at once.
+WOW_LOCK_FILE="${WOW_LOCK_FILE:-/tmp/nba-wow.lock}"
 LOG_TAIL_LINES="${LOG_TAIL_LINES:-50}"
 # Cap the stored log so a single pathological line cannot blow past ARG_MAX
 # when the UPDATE is passed to psql on the command line.
@@ -161,11 +164,18 @@ JOB_TYPE="${claimed##*|}"
 # Explicit allow-list. The job_type CHECK constraint already bounds this, but
 # the mapping stays closed here too so a new enum value can never fall through
 # to an unintended target.
+# Every job still runs under LOCK_FILE, wow included: the reaper reads a free
+# LOCK_FILE as "nothing is executing", so a job outside it would be reaped.
+EXTRA_LOCK=()
 case "$JOB_TYPE" in
   scrape) TARGET="prod-scrape" ;;
   dbt) TARGET="prod-dbt" ;;
   ml) TARGET="prod-ml" ;;
   refresh) TARGET="prod-refresh" ;;
+  wow)
+    TARGET="prod-wow"
+    EXTRA_LOCK=(flock -n -E "$LOCK_BUSY_EXIT" "$WOW_LOCK_FILE")
+    ;;
   *)
     echo "admin-job-runner: unknown job_type '${JOB_TYPE}' for job ${JOB_ID}" >&2
     printf 'unknown job_type %s\n' "$JOB_TYPE" >"/tmp/nba-admin-job-${JOB_ID}.log"
@@ -180,7 +190,7 @@ trap 'rm -f "$LOG_FILE"' EXIT
 
 echo "admin-job-runner: job ${JOB_ID} (${JOB_TYPE}) -> make ${TARGET}"
 set +e
-flock -n -E "$LOCK_BUSY_EXIT" "$LOCK_FILE" make "$TARGET" >"$LOG_FILE" 2>&1
+flock -n -E "$LOCK_BUSY_EXIT" "$LOCK_FILE" "${EXTRA_LOCK[@]}" make "$TARGET" >"$LOG_FILE" 2>&1
 EXIT_CODE=$?
 set -e
 

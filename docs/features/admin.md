@@ -26,7 +26,7 @@ Setup, the job runner's guarantees and VM health rules of thumb are operator det
 
 ## What users see
 
-Only the site owner sees `/admin`; it is not in the nav. It shows ingestion, dbt, ML and VM health, can re-run jobs, compares the prediction models and promotes one to live (Models tab, [predictions.md](predictions.md)), lists reports sent from `/feedback` with Resolve and Reopen (Feedback tab, with a grey count of open reports; [feedback.md](feedback.md)), and holds the scrape gate switches and the feature flags (Settings tab). Tabs live in `?tab=`.
+Only the site owner sees `/admin`; it is not in the nav. It shows ingestion, dbt, ML and VM health, can re-run jobs (and build the WoW raid reports, [wow-reports.md](wow-reports.md)), compares the prediction models and promotes one to live (Models tab, [predictions.md](predictions.md)), lists reports sent from `/feedback` with Resolve and Reopen (Feedback tab, with a grey count of open reports; [feedback.md](feedback.md)), and holds the scrape gate switches and the feature flags (Settings tab). Tabs live in `?tab=`.
 
 Everyone else sees the effect of the flags:
 
@@ -38,7 +38,7 @@ Everyone else sees the effect of the flags:
 
 - `/api/v1/admin/*` serves ingestion / dbt / ML / VM health (VM from `source.host_snapshots`, written by the host runner via `scripts/host-snapshot.py`, plus live `pg_stat_activity`).
 - `PUT /admin/pipeline` flips the `enabled` / `season_active` switches and nothing else in `source.scrape_pipeline`.
-- `POST /admin/jobs` queues work into `source.admin_jobs` (`scrape`, `dbt`, `ml`, `refresh`) for the host runner. The API never executes it: `make prod-admin-jobs` (cron every minute) drains the queue on the host, never in a container, because executing `make` needs the Docker socket, which the API must not have.
+- `POST /admin/jobs` queues work into `source.admin_jobs` (`scrape`, `dbt`, `ml`, `refresh`, `wow`) for the host runner. The API never executes it: `make prod-admin-jobs` (cron every minute) drains the queue on the host, never in a container, because executing `make` needs the Docker socket, which the API must not have.
 - `source.feature_flags` holds one row per switchable feature. A change applies to the next request, with no deploy or restart.
 
 ## Surfaces

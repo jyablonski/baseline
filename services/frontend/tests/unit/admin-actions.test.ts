@@ -129,6 +129,15 @@ describe("requestJobAction", () => {
     expect(revalidate).toHaveBeenCalledWith("/admin");
   });
 
+  it("queues a WoW report build", async () => {
+    enqueue.mockResolvedValue({ job_id: 13 });
+    await expect(requestJobAction(null, form("wow"))).resolves.toEqual({
+      ok: true,
+      message: "Queued wow as job #13.",
+    });
+    expect(enqueue).toHaveBeenCalledWith("wow", "allowed-user");
+  });
+
   it("passes an admin API message through, such as a 409 conflict", async () => {
     enqueue.mockRejectedValue(new AdminApiError("A job is already running.", 409));
     await expect(requestJobAction(null, form("ml"))).resolves.toEqual({

@@ -94,7 +94,7 @@ Run it any time with `make prod-smoke`.
 2. Set `WCL_CLIENT_ID`, `WCL_CLIENT_SECRET` and `WCL_GUILD_ID` in `/opt/nba/.env`, plus `DISCORD_WEBHOOK_URL` if you want posts. The others have defaults (`.env.example`).
 3. `mkdir -p /opt/nba/wow` as the deploy user, before the first deploy that mounts it. Otherwise Docker creates it as root and `prod-wow` cannot write to it.
 4. Deploy, then `make prod-caddy-reload` (a deploy already recreates Caddy; this is only needed if Caddy was started before the directory existed).
-5. Add the `*/20` crontab line from [operations.md](operations.md#scheduling), then run `make prod-wow` once by hand and check the log.
+5. Add the raid-night `prod-wow` crontab line from [operations.md](operations.md#scheduling), then run `make prod-wow` once by hand and check the log.
 
 ## 5. Slack notification
 
