@@ -1,6 +1,6 @@
 # 0017: WoW raid reports are static files built by host cron
 
-**Status:** Accepted. **Decided:** 2026-12-18.
+**Status:** Accepted; partly superseded by [0018](0018-wow-reports-on-raid-nights-and-from-admin.md) (cron only on raid nights, plus a "Build WoW reports" button in `/admin`). **Decided:** 2026-12-18.
 
 ## Context
 

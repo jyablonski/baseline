@@ -88,7 +88,7 @@ export type PipelineRun = {
   duration_seconds: number | null;
 };
 
-export const JOB_TYPES = ["scrape", "dbt", "ml", "refresh"] as const;
+export const JOB_TYPES = ["scrape", "dbt", "ml", "refresh", "wow"] as const;
 export type JobType = (typeof JOB_TYPES)[number];
 
 export function isJobType(value: unknown): value is JobType {

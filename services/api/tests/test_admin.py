@@ -265,6 +265,17 @@ def test_enqueue_job_requires_auth_and_returns_202() -> None:
 
 
 @pytest.mark.unit
+def test_enqueue_job_accepts_a_wow_build() -> None:
+    response = _client(ADMIN_TOKEN).post(
+        "/api/v1/admin/jobs",
+        json={"job_type": "wow", "requested_by": "jyablonski"},
+        headers={"Authorization": f"Bearer {ADMIN_TOKEN}"},
+    )
+    assert response.status_code == 202
+    assert response.json()["data"]["job_type"] == "wow"
+
+
+@pytest.mark.unit
 def test_enqueue_job_rejects_an_unknown_type() -> None:
     """Unknown types are refused at the edge, not at the CHECK constraint."""
     response = _client(ADMIN_TOKEN).post(

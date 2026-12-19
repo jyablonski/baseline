@@ -184,7 +184,7 @@ class Diagnostics(BaseModel):
 # Mirrors the admin_jobs_job_type_check constraint. Kept as a Literal so an
 # unknown job type is rejected at the edge instead of reaching a CHECK
 # violation, and so the runner's dispatch table stays exhaustive.
-JobType = Literal["scrape", "dbt", "ml", "refresh"]
+JobType = Literal["scrape", "dbt", "ml", "refresh", "wow"]
 
 
 class AdminJob(BaseModel):

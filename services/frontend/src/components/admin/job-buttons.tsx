@@ -14,6 +14,7 @@ const JOBS: { type: JobType; label: string }[] = [
   { type: "dbt", label: "Re-run dbt" },
   { type: "ml", label: "Re-run ML" },
   { type: "refresh", label: "Full refresh" },
+  { type: "wow", label: "Build WoW reports" },
 ];
 
 /** How often to re-read the page while a job is queued or running. */

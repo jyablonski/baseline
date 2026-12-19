@@ -20,6 +20,7 @@ cd "$ROOT"
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-nba}"
 COMPOSE="${COMPOSE:-docker compose}"
 export LOCK_FILE="${LOCK_FILE:-/tmp/nba-admin-jobs-test.lock}"
+export WOW_LOCK_FILE="${WOW_LOCK_FILE:-/tmp/nba-admin-jobs-test-wow.lock}"
 
 PASS=0
 FAIL=0
@@ -29,11 +30,19 @@ source "$ROOT/scripts/lib/psql.sh"
 
 cleanup() {
   psql_query "DELETE FROM source.admin_jobs" >/dev/null 2>&1 || true
-  rm -f "$LOCK_FILE"
+  rm -f "$LOCK_FILE" "$WOW_LOCK_FILE"
 }
 trap cleanup EXIT
 
 reset_jobs() { psql_query "DELETE FROM source.admin_jobs" >/dev/null; }
+
+# Hold a lock in the background for a few seconds, as a running refresh or wow
+# cron tick would. Sets lock_pid; `wait "$lock_pid"` after the assertions.
+hold_lock() {
+  flock "$1" -c 'sleep 6' &
+  lock_pid=$!
+  sleep 1
+}
 
 assert_eq() {
   local label="$1" expected="$2" actual="$3"
@@ -89,13 +98,20 @@ assert_eq "second pending insert rejected" 1 "$second_insert_failed"
 echo "==> a busy lock re-queues instead of failing the job"
 reset_jobs
 psql_query "INSERT INTO source.admin_jobs (job_type, requested_by) VALUES ('refresh','e2e')" >/dev/null
-flock "$LOCK_FILE" -c 'sleep 6' &
-lock_pid=$!
-sleep 1
+hold_lock "$LOCK_FILE"
 ./scripts/admin-job-runner.sh >/dev/null 2>&1
 assert_eq "runner exit status" 0 "$?"
 assert_eq "job back to queued" "queued" "$(psql_query "SELECT status FROM source.admin_jobs")"
 assert_eq "started_at cleared" "t" "$(psql_query "SELECT started_at IS NULL FROM source.admin_jobs")"
+wait "$lock_pid" 2>/dev/null || true
+
+echo "==> a wow job waits for a wow cron tick holding its lock"
+reset_jobs
+psql_query "INSERT INTO source.admin_jobs (job_type, requested_by) VALUES ('wow','e2e')" >/dev/null
+hold_lock "$WOW_LOCK_FILE"
+./scripts/admin-job-runner.sh >/dev/null 2>&1
+assert_eq "runner exit status" 0 "$?"
+assert_eq "wow job back to queued" "queued" "$(psql_query "SELECT status FROM source.admin_jobs")"
 wait "$lock_pid" 2>/dev/null || true
 
 echo "==> a running job inside the grace window is left alone"
@@ -122,9 +138,7 @@ echo "==> an abandoned job is NOT reaped while the lock is held"
 reset_jobs
 psql_query "INSERT INTO source.admin_jobs (job_type, requested_by, status, started_at)
             VALUES ('refresh','e2e','running', now() - interval '6 hours')" >/dev/null
-flock "$LOCK_FILE" -c 'sleep 6' &
-lock_pid=$!
-sleep 1
+hold_lock "$LOCK_FILE"
 ./scripts/admin-job-runner.sh >/dev/null 2>&1 || true
 assert_eq "left running while lock held" "running" "$(psql_query "SELECT status FROM source.admin_jobs")"
 wait "$lock_pid" 2>/dev/null || true

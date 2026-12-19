@@ -49,7 +49,13 @@ import type {
 import type { ReviewItem } from "@/lib/admin-status";
 import { buildModelReview } from "@/lib/model-review";
 
-const JOB_LABELS = ["Re-run ingestion", "Re-run dbt", "Re-run ML", "Full refresh"];
+const JOB_LABELS = [
+  "Re-run ingestion",
+  "Re-run dbt",
+  "Re-run ML",
+  "Full refresh",
+  "Build WoW reports",
+];
 
 describe("JobButtons", () => {
   afterEach(() => {
