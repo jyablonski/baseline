@@ -113,6 +113,10 @@ _OPPONENT_COLUMN_FOULS = (
 def _filed_under_fouled_team(description: str) -> bool:
     """Whether BRef put this foul in the fouled team's column, not the fouler's.
 
+    Only a fallback: gold takes a foul's team from the fouler's box-score row,
+    because BRef does not file a foul type in the same column every game
+    (docs/decisions/0019).
+
     Checked against a season of rows: personal, shooting, take, flagrant and
     away-from-play fouls sit with the team that drew them; offensive and
     loose-ball fouls, and technicals (no "drawn by"), sit with the fouler's.

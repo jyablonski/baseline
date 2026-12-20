@@ -211,7 +211,12 @@ INSERT INTO source.play_by_play (
      'Stretch, GSW 104 LAC 102', NULL, NOW()),
     ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '2024-25', 11, 11, 4, 'PT0M00.00S',
      120, 110, '7bf8726a-a852-452d-b81f-14839127c5fb', '11111111-1111-4111-8111-111111111111', 'Made Shot', '3pt',
-     'Curry 24'' 3PT (16 PTS)', NULL, NOW());
+     'Curry 24'' 3PT (16 PTS)', NULL, NOW()),
+    -- Filed in LAC's column, as BRef sometimes does; fct_play_by_play must
+    -- credit it to Curry's box-score team, GSW (decision 0019).
+    ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '2024-25', 12, 12, 4, 'PT0M00.00S',
+     NULL, NULL, 'a79dabb2-26c5-443c-bbb4-cabdd8db5958', '11111111-1111-4111-8111-111111111111', NULL, NULL,
+     'Clear path foul by S. Curry', NULL, NOW());
 
 -- Scripted flows with hand-computed answers, asserted exactly in run.sh.
 -- Scores move in made baskets except the "stretch" rows, which add a big even

@@ -32,6 +32,8 @@ models:
         description: Disambiguates rows that share an action_number.
         data_tests:
           - not_null
+      - name: team_id
+        description: Team the action belongs to. For a foul it is the fouler's team from that game's box score, falling back to the scraper's column guess when the fouler has no box-score row (docs/decisions/0019).
       - name: event_type
         description: Typed action parsed from the description (see int_play_by_play_events). other means no pattern matched.
         data_tests:

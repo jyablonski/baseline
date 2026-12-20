@@ -24,3 +24,4 @@ Each record has a status (`Accepted`, or `Superseded by NNNN`), the date it was 
 | [0016](0016-player-team-mismatch-grace.md)                | A player's team mismatch warns for a week before it fails dbt                                                               |
 | [0017](0017-wow-reports-are-static-files.md)              | WoW raid reports are static files written by host cron and served by Caddy; no wow service (partly superseded by 0018)      |
 | [0018](0018-wow-reports-on-raid-nights-and-from-admin.md) | WoW reports build by cron on raid nights only, and on demand from an `/admin` button                                        |
+| [0019](0019-foul-team-from-box-score.md)                  | A play-by-play foul's team comes from the fouler's box score, not Basketball-Reference's column                             |
