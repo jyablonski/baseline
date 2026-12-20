@@ -63,6 +63,7 @@ DECLARE
   scorecard_count integer;
   injury_matched integer;
   scoring_count integer;
+  foul_team_check text;
   flow_count integer;
   flow_max_lead integer;
   reddit_post_count integer;
@@ -287,6 +288,15 @@ BEGIN
        ' | 2024-10-30 home Stephen Curry Out played=false notable=false'
   THEN
     RAISE EXCEPTION 'unexpected game injuries: %', game_injury_check;
+  END IF;
+
+  SELECT string_agg(dim_teams.abbreviation, ',') INTO foul_team_check
+  FROM gold.fct_play_by_play
+  INNER JOIN gold.dim_teams USING (team_id)
+  WHERE fct_play_by_play.game_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    AND fct_play_by_play.event_type = 'foul';
+  IF foul_team_check IS DISTINCT FROM 'GSW' THEN
+    RAISE EXCEPTION 'expected the foul credited to the fouler''s team GSW, got %', foul_team_check;
   END IF;
 
   SELECT count(*) INTO scoring_count FROM gold.fct_play_by_play_scoring;
@@ -671,5 +681,14 @@ uv run dbt run --profiles-dir . --select stg_players dim_players
 "${TEAM_TEST[@]}"
 "${PSQL[@]}" -c "UPDATE source.players SET team_id = '7bf8726a-a852-452d-b81f-14839127c5fb', team_changed_at = NULL WHERE player_id = '11111111-1111-4111-8111-111111111111'"
 uv run dbt run --profiles-dir . --select stg_players dim_players
+
+echo "==> asserting a misfiled foul warns but gold credits the fouler (docs/decisions/0019)"
+# The seed's clear-path foul by Curry sits in LAC's column. The main build
+# stored it as a warning; the in-database checks above confirm gold says GSW.
+MISFILED="$("${PSQL[@]}" -Atc "SELECT count(*) FROM dbt_test__audit.assert_play_by_play_foul_team_matches_fouler")"
+if [[ "$MISFILED" != "1" ]]; then
+  echo "expected assert_play_by_play_foul_team_matches_fouler to warn on one misfiled foul, got $MISFILED" >&2
+  exit 1
+fi
 
 echo "==> dbt e2e passed"
