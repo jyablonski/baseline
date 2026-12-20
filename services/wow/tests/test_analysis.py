@@ -7,13 +7,17 @@ from analysis import (
     POTION_CD_MS,
     SUNDER_FULL,
     boss_fights,
+    cast_outcomes,
     classify_buff,
     classify_cast,
     clip,
     covered,
     death_rows,
     debuff_intervals,
+    debuff_windows,
     elixir_group,
+    gear_audit,
+    haste_cuts,
     id_filter,
     incomplete_notes,
     mmss,
@@ -119,7 +123,10 @@ class TestClassify:
         ("gid", "name", "expected"),
         [
             (17626, "Flask of the Titans", ("Flask", "Titans")),
-            (1_400_001, "Flask of Natural Aggression", ("Flask", "Natural Aggression")),
+            (1293741, "Natural Aggression", ("Flask", "Natural Aggression")),
+            (1_400_001, "Flask of Natural Accuracy", ("Flask", "Natural Accuracy")),
+            (1_400_004, "Flask of Natural Precision", ("Flask", "Natural Precision")),
+            (1_400_005, "Flask of Natural Swiftness", ("Flask", "Natural Swiftness")),
             (17538, "Elixir of the Mongoose", ("Mongoose", "Mongoose")),
             (11405, "Elixir of the Giants", ("Elixir", "Giants")),
             (1_400_002, "Elixir of the Sages", ("Elixir", "Sages")),
@@ -432,3 +439,149 @@ class TestIncompleteNotes:
         assert incomplete_notes(pulls, 500_000, self.BOSSES, {}) == []
         # A single pull with none still started mid-pull.
         assert len(incomplete_notes(pulls[:1], 500_000, self.BOSSES, {})) == 1
+
+
+# A boss swinging every 2s from t=0, with one gap left open for the parries under test.
+def swings_with_gap(gap_start: int, gap_len: int) -> list[int]:
+    before = list(range(0, gap_start + 1, 2000))
+    return before + [gap_start + gap_len + 2000 * i for i in range(4)]
+
+
+@pytest.mark.parametrize(
+    ("parry_at", "cut"),
+    [
+        (200, 800.0),  # 90% of the swing left: loses 40% of a swing
+        (1000, 600.0),  # 50% left: drops to 20% left
+        (1700, 0.0),  # 15% left: no change
+    ],
+)
+def test_haste_cuts_follow_the_vanilla_rule(parry_at, cut):
+    swings = swings_with_gap(10_000, 2000 - cut)
+    period, cuts = haste_cuts(swings, [10_000 + parry_at])
+    assert period == 2000
+    assert cuts == [cut]
+
+
+def test_haste_cuts_compound_within_one_swing():
+    # First parry: due 12000 -> 11200. Second at 10600 has 600 of 2000 left (30%): to 400.
+    period, cuts = haste_cuts(swings_with_gap(10_000, 1000), [10_600, 10_100])
+    assert period == 2000
+    assert cuts == [200.0, 800.0]
+
+
+def test_haste_cuts_ignore_parries_while_the_boss_was_not_swinging():
+    # 6s without a swing (boss casting): a parry 3s in is past its normal swing time.
+    _, cuts = haste_cuts(swings_with_gap(10_000, 6000), [13_000])
+    assert cuts == [0.0]
+
+
+def test_haste_cuts_need_a_later_swing_and_enough_clean_gaps():
+    swings = list(range(0, 12_001, 2000))
+    _, cuts = haste_cuts(swings, [12_500])
+    assert cuts == [0.0]
+    assert haste_cuts([0, 2000, 4000], [1000]) == (None, [0.0])
+
+
+def test_gear_audit_flags_unenchanted_and_empty_slots():
+    gear = [{"id": 1, "permanentEnchant": 5} for _ in range(19)]
+    gear[0] = {"id": 1}  # head: never expected
+    gear[1] = {"id": 1}  # neck: expected
+    gear[6] = {"id": 1}  # legs: expected
+    gear[10] = {"id": 0}  # a ring slot left empty
+    gear[16] = {"id": 0}  # no off-hand: a two-hander, fine
+    gear[3] = gear[18] = {"id": 0}  # shirt and tabard don't matter
+    assert gear_audit(gear) == (["Neck", "Legs"], ["Ring 1"])
+
+
+def test_gear_audit_counts_an_unenchanted_off_hand():
+    gear = [{"id": 1, "permanentEnchant": 5} for _ in range(19)]
+    gear[16] = {"id": 7}
+    assert gear_audit(gear) == (["Off hand"], [])
+
+
+class TestDebuffWindows:
+    FIGHTS = {1: fight(1, 0, 100_000)}
+
+    @staticmethod
+    def ev(t, typ, target=1, ability=99):
+        return {
+            "timestamp": t,
+            "type": typ,
+            "targetID": target,
+            "abilityGameID": ability,
+            "fight": 1,
+        }
+
+    def test_dispelled_expired_and_still_up(self):
+        debuffs = [
+            self.ev(1000, "applydebuff"),
+            self.ev(4000, "removedebuff"),  # dispelled 3s in
+            self.ev(10_000, "applydebuff", target=2),
+            self.ev(20_000, "removedebuff", target=2),  # ran out
+            self.ev(90_000, "applydebuff", target=3),  # up at the end of the pull
+            self.ev(5000, "removedebuff", target=4),  # applied before the pull: skipped
+            {**self.ev(2000, "applydebuff"), "fight": 9},  # not a boss pull
+        ]
+        dispels = [
+            {"timestamp": 4050, "type": "dispel", "targetID": 1, "extraAbilityGameID": 99},
+            # An offensive dispel of the same spell on someone else doesn't count.
+            {
+                "timestamp": 20_000,
+                "type": "dispel",
+                "targetID": 2,
+                "extraAbilityGameID": 99,
+                "isBuff": True,
+            },
+        ]
+        ticks = [
+            {"timestamp": t, "targetID": 1, "abilityGameID": 99, "tick": True} for t in (2000, 3000)
+        ] + [
+            {"timestamp": 1000, "targetID": 1, "abilityGameID": 99},  # the initial hit
+            {"timestamp": 15_000, "targetID": 2, "abilityGameID": 99, "tick": True},
+        ]
+        out = debuff_windows(debuffs, dispels, ticks, self.FIGHTS)
+        assert [(w["target"], w["start"], w["end"], w["dispelled"], w["ticks"]) for w in out] == [
+            (1, 1000, 4000, True, 2),
+            (2, 10_000, 20_000, False, 1),
+            (3, 90_000, 100_000, False, 0),
+        ]
+
+    def test_a_debuff_left_up_after_a_kill_does_not_run_into_the_next_pull(self):
+        fights = {1: fight(1, 0, 10_000), 2: fight(2, 50_000, 60_000)}
+        debuffs = [
+            self.ev(9000, "applydebuff"),  # removed after the boss died: not in the events
+            {**self.ev(51_000, "applydebuff"), "fight": 2},
+            {**self.ev(52_000, "removedebuff"), "fight": 2},
+        ]
+        out = debuff_windows(debuffs, [], [], fights)
+        assert [(w["start"], w["end"]) for w in out] == [(51_000, 52_000), (9000, 10_000)]
+
+
+class TestCastOutcomes:
+    @staticmethod
+    def cast(t, typ, src=50, spell=99):
+        return {"timestamp": t, "type": typ, "sourceID": src, "abilityGameID": spell}
+
+    @staticmethod
+    def kick(t, target=50, spell=99):
+        return {
+            "timestamp": t,
+            "type": "interrupt",
+            "targetID": target,
+            "extraAbilityGameID": spell,
+        }
+
+    def test_completed_interrupted_and_stopped_otherwise(self):
+        casts = [
+            self.cast(0, "begincast"),
+            self.cast(2000, "cast"),  # completed
+            self.cast(3000, "begincast"),  # kicked at 3500
+            self.cast(5000, "begincast"),  # never finished: stunned or died
+            self.cast(9000, "cast", src=51),  # instant: started and completed
+        ]
+        out = cast_outcomes(casts, [self.kick(3500), {"timestamp": 1, "type": "removebuff"}])
+        assert out == {99: {"started": 4, "completed": 2, "interrupted": 1}}
+
+    def test_an_interrupted_channel_is_not_completed(self):
+        out = cast_outcomes([self.cast(0, "cast")], [self.kick(1500)])
+        assert out == {99: {"started": 1, "completed": 0, "interrupted": 1}}

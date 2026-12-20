@@ -4,8 +4,9 @@ from zoneinfo import ZoneInfo
 import pytest
 from conftest import FakeClient
 
+import report as report_mod
 from analysis import ARMOR, FOREVER_LONG, SUNDER_FULL
-from report import NoBossPulls, Report, fetch_events, fight_label
+from report import OPEN_END, NoBossPulls, Report, fetch_events, fight_label
 
 TZ = ZoneInfo("America/New_York")
 
@@ -298,3 +299,287 @@ def test_incomplete_log_banner_and_summary(raid):
     assert '<div class="incomplete"><b>Incomplete log.</b>' in html
     assert "<li>No pulls on Trash &lt;Gauntlet&gt;" in html
     assert "(XYZ) has 1 boss pull" in html
+
+
+def test_parries_and_the_haste_they_cost(raid):
+    report = raid["meta"]["reportData"]["report"]
+    report["masterData"]["abilities"].append({"gameID": 1, "name": "Melee"})
+    # Rage Winterchill (50) swings every 2s; each parry 200ms or less after a swing
+    # cuts 800ms (40%) off the next one.
+    swings = [*range(100_000, 110_001, 2000), 111_400, 113_400, 115_400, 116_600, 118_600]
+    swings += [119_800, 121_800, 123_800]
+    raid["events"]["DamageTaken"] = [
+        {
+            "timestamp": t,
+            "type": "damage",
+            "sourceID": 50,
+            "targetID": 1,
+            "abilityGameID": 1,
+            "fight": 1,
+            "hitType": 1,
+        }
+        for t in swings
+    ]
+
+    def hit(t, src, target=50, ability=1):
+        return {
+            "timestamp": t,
+            "type": "damage",
+            "sourceID": src,
+            "targetID": target,
+            "abilityGameID": ability,
+            "fight": 1,
+            "hitType": 8,
+        }
+
+    raid["events"]["DamageDone"] += [
+        hit(110_200, 3),  # Stabby
+        hit(115_500, 10),  # Locky's Felhunter
+        hit(118_700, 1),  # Tanky
+        hit(112_000, 3, target=51),  # on the Ghoul, not the boss: not counted
+        hit(125_000, 3, ability=10610),  # parried Windfury proc after the last swing
+    ]
+    r = Report(FakeClient(raid), "ABC123", TZ)
+    r.load()
+    # A parried Windfury proc is still a proc.
+    assert r.wf_procs[3] == 4
+    html = r.section_parries()
+    assert '<td data-sort="2000.0">2.0s</td><td data-sort="14">14</td>' in html
+    # 1 tank parry, 3 others; 1.2 extra swings, 0.8 of them from non-tanks: 9% of 14.
+    assert '<td data-sort="1">1</td><td data-sort="3">3</td>' in html
+    assert '<td data-sort="1.20">1.2</td><td data-sort="0.80">0.8</td>' in html
+    assert '<td data-sort="0.0857">9%</td>' in html
+    assert "Felhunter (pet) ×1" in html
+    assert "Melee ×1, Windfury Totem ×1" in html
+    # Stabby: 2 parried, 1 hastened, 0.4 extra swings.
+    assert '<td data-sort="2">2</td><td data-sort="1">1</td><td data-sort="0.40">0.4</td>' in html
+    assert 'href="#parries">Parries</a>' in r.render(datetime.now(UTC))
+
+
+def test_parries_without_enough_swings_show_na(report):
+    html = report.section_parries()
+    assert "n/a" in html
+    assert "Nothing recorded." in html
+
+
+def test_fetch_events_keeps_an_end_time_when_paging_by_fight():
+    pages = iter(
+        [
+            {"data": [{"n": 1}], "nextPageTimestamp": 500},
+            {"data": [{"n": 2}], "nextPageTimestamp": None},
+        ]
+    )
+    sent = []
+
+    class Paged:
+        def gql(self, query, variables):
+            sent.append((variables["s"], variables["e"]))
+            return {"reportData": {"report": {"events": next(pages)}}}
+
+    assert fetch_events(Paged(), "C", "Casts", fight_ids=[1]) == [{"n": 1}, {"n": 2}]
+    assert sent == [(None, None), (500, OPEN_END)]
+
+
+def test_raid_flow_times_and_who_started_each_pull(raid):
+    report = raid["meta"]["reportData"]["report"]
+    report["allFights"] = [
+        {"id": 9, "encounterID": 0, "startTime": 40_000, "endTime": 70_000},  # trash
+        *(
+            {k: f[k] for k in ("id", "encounterID", "startTime", "endTime")}
+            for f in report["fights"]
+        ),
+    ]
+    raid["events"]["DamageTaken"] = [
+        # Pull 1: Stabby hits the boss at 100.5s, Tanky gets hit 2s later.
+        {"timestamp": 102_500, "type": "damage", "sourceID": 50, "targetID": 1, "abilityGameID": 1},
+        # Pull 2: Tanky is hit first.
+        {"timestamp": 500_100, "type": "damage", "sourceID": 50, "targetID": 1, "abilityGameID": 1},
+    ]
+    raid["events"]["DamageDone"].append(
+        {"timestamp": 100_500, "type": "damage", "sourceID": 3, "targetID": 50, "abilityGameID": 1}
+    )
+    r = Report(FakeClient(raid), "ABC123", TZ)
+    r.load()
+    html = r.section_flow()
+    # 40s to 800s, 8:20 on bosses, 0:30 trash + 1:30 dungeon, the rest idle.
+    for card in (
+        "12:40</b>Raid time",
+        "8:20</b>On bosses",
+        "1:20</b>On trash",
+        "3:00</b>Out of combat",
+    ):
+        assert card in html
+    # Pull 1: 30s out of combat after the trash; Stabby opened 2s before the tank.
+    assert '<td data-sort="30000">0:30</td>' in html
+    assert (
+        '<td class="bad small">Melee on Rage Winterchill</td><td data-sort="2000">2.0s</td>' in html
+    )
+    # Pull 2: 100s after pull 1 ended, opened by the tank.
+    assert '<td data-sort="100000">1:40</td>' in html
+    assert '<td class="small">hit by Rage Winterchill</td>' in html
+    assert 'href="#flow">Raid flow</a>' in r.render(datetime.now(UTC))
+
+
+def test_raid_flow_without_an_opener_or_a_tank(raid):
+    raid["events"]["DamageDone"].append(
+        {"timestamp": 500_200, "type": "debuff"}  # not an attack: ignored
+    )
+    raid["events"]["Debuffs"].append(
+        {
+            "timestamp": 500_300,
+            "type": "applydebuff",
+            "sourceID": 10,
+            "targetID": 50,
+            "abilityGameID": 7386,
+            "fight": 2,
+        }
+    )
+    r = Report(FakeClient(raid), "ABC123", TZ)
+    r.load()
+    html = r.section_flow()
+    # Pull 1's start has nothing logged; pull 2 was opened by Locky's pet with no tank in 5s.
+    assert '<td class="muted">nothing logged</td>' in html
+    assert "Felhunter (pet): Sunder Armor on Rage Winterchill" in html
+    # Nothing from a tank in the 4.7s of the window after the pet's opener.
+    assert '<td data-sort="4700" class="bad">over 4.7s</td>' in html
+
+
+def test_raid_flow_only_trusts_events_up_to_a_capped_stream(raid, monkeypatch):
+    monkeypatch.setattr(report_mod, "PULL_EVENTS", 2)
+    raid["events"]["DamageDone"] += [
+        # Stabby opens pull 2; the capped stream stops 0.5s later.
+        {"timestamp": 500_100, "type": "damage", "sourceID": 3, "targetID": 50, "abilityGameID": 1},
+        {"timestamp": 500_600, "type": "damage", "sourceID": 3, "targetID": 50, "abilityGameID": 1},
+        {"timestamp": 503_000, "type": "damage", "sourceID": 1, "targetID": 50, "abilityGameID": 1},
+    ]
+    r = Report(FakeClient(raid), "ABC123", TZ)
+    r.load()
+    html = r.section_flow()
+    # The tank may be past the cap: unknown for 0.5s, within the grace, so not red.
+    assert (
+        '<td class="small">Melee on Rage Winterchill</td><td data-sort="500">over 0.5s</td>' in html
+    )
+
+
+def test_environment_damage_does_not_start_a_pull(raid):
+    raid["events"]["DamageTaken"] = [
+        {"timestamp": 500_050, "type": "damage", "sourceID": -1, "targetID": 3, "abilityGameID": 3},
+        {"timestamp": 500_100, "type": "damage", "sourceID": 50, "targetID": 1, "abilityGameID": 1},
+    ]
+    r = Report(FakeClient(raid), "ABC123", TZ)
+    r.load()
+    assert r.openers[2]["pid"] == 1
+
+
+def test_parries_without_any_enemies_skip_the_request(raid):
+    for f in raid["meta"]["reportData"]["report"]["fights"]:
+        f["enemyNPCs"] = []
+    client = FakeClient(raid)
+    r = Report(client, "ABC123", TZ)
+    r.load()
+    assert r.parries == []
+    assert not any("target.name" in (v.get("x") or "") for _, v in client.calls)
+
+
+def test_gear_section(raid):
+    gear = [{"id": 1, "permanentEnchant": 5} for _ in range(19)]
+    gear[1] = {"id": 1}
+    gear[16] = {"id": 0}
+    gear[11] = {"id": 0}
+    raid["events"]["CombatantInfo"].append(
+        {"timestamp": 600_000, "type": "combatantinfo", "sourceID": 1, "fight": 2, "gear": gear}
+    )
+    r = Report(FakeClient(raid), "ABC123", TZ)
+    r.load()
+    html = r.section_gear()
+    # Tanky's later snapshot wins: neck unenchanted, no off-hand, a ring missing.
+    tanky = html[html.index(">Tanky<") :]
+    assert tanky.startswith(
+        '>Tanky</span></td><td data-sort="0">Tank</td><td data-sort="0" class="bad">✘</td>'
+    )
+    assert '<td data-sort="2" class="muted">—</td><td data-sort="1" class="bad">1</td>' in tanky
+    assert '<td data-sort="1" class="bad">Ring 2</td>' in tanky
+    assert "No gear snapshot for Healz, Locky." in html
+    assert 'href="#gear">Gear</a>' in r.render(datetime.now(UTC))
+
+
+def test_debuffs_only_expected_from_whose_job_it_is(report):
+    html = report.section_debuffs()
+    assert 'title="Expected from: Tanky"' in html
+    assert 'title="Expected from: Locky"' in html
+    assert 'title="Not expected on its own: see the armor column">—</td>' in html
+    # No druid: Faerie Fire is never red.
+    assert 'title="No Druid on this pull">—</td>' in html
+
+
+def test_sunder_not_expected_from_a_dps_warrior(raid):
+    details = raid["players"]["reportData"]["report"]["playerDetails"]["data"]["playerDetails"]
+    details["dps"] += details.pop("tanks")
+    r = Report(FakeClient(raid), "ABC123", TZ)
+    r.load()
+    html = r.section_debuffs()
+    # Pull 2 has no Sunder; with no warrior tank that's not a miss.
+    assert 'title="No Warrior Tank on this pull">—</td>' in html
+
+
+def test_dispel_speed(raid):
+    raid["events"]["Debuffs"] += [
+        {
+            "timestamp": 195_000,
+            "type": "applydebuff",
+            "targetID": 1,
+            "abilityGameID": 99,
+            "fight": 1,
+        },
+        {
+            "timestamp": 200_000,
+            "type": "removedebuff",
+            "targetID": 1,
+            "abilityGameID": 99,
+            "fight": 1,
+        },
+        {
+            "timestamp": 300_000,
+            "type": "applydebuff",
+            "targetID": 3,
+            "abilityGameID": 99,
+            "fight": 1,
+        },
+        # On a pet: left out.
+        {
+            "timestamp": 300_000,
+            "type": "applydebuff",
+            "targetID": 10,
+            "abilityGameID": 99,
+            "fight": 1,
+        },
+    ]
+    raid["events"]["DamageTaken"] = [
+        {"timestamp": 197_000, "type": "damage", "targetID": 1, "abilityGameID": 99, "tick": True},
+        {"timestamp": 350_000, "type": "damage", "targetID": 3, "abilityGameID": 99, "tick": True},
+    ]
+    r = Report(FakeClient(raid), "ABC123", TZ)
+    r.load()
+    html = r.section_dispels()
+    assert (
+        '<td>Frostbolt</td><td data-sort="2">2</td><td data-sort="1">1</td>'
+        '<td data-sort="1" class="bad">1</td><td data-sort="5000">5.0s</td>'
+        '<td data-sort="5000">5.0s</td>'
+        '<td data-sort="2" title="1 before a dispel, 1 never dispelled">2</td>'
+    ) in html
+
+
+def test_kicked_spells_count_casts_that_went_off(raid):
+    raid["events"]["Casts"] += [
+        {"timestamp": 215_000, "type": "begincast", "sourceID": 50, "abilityGameID": 99},
+        {"timestamp": 218_000, "type": "cast", "sourceID": 50, "abilityGameID": 99},
+        {"timestamp": 219_000, "type": "begincast", "sourceID": 50, "abilityGameID": 99},
+    ]
+    r = Report(FakeClient(raid), "ABC123", TZ)
+    r.load()
+    html = r.section_interrupts()
+    # Frostbolt: 3 kicks, 1 completed (red), and the 3 kicks without a begincast seen
+    # leave nothing stopped otherwise.
+    assert (
+        '<td>Frostbolt</td><td data-sort="3">3</td><td data-sort="1" class="bad">1</td>'
+    ) in html

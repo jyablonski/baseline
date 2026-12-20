@@ -2,22 +2,29 @@
 
 Boss pulls only unless a section says otherwise:
   - overview: pulls, kills, wipes, deaths per pull
+  - raid flow: raid, boss, trash and idle time, the gap before each pull, and who
+    started it
   - consumables: flask / elixir / food / juju uptime per player, weapon buff at pull,
     Windfury procs, and potion, healthstone and rune counts (those cover the whole log)
+  - gear: slots missing an enchant, and empty slots, from each player's last snapshot
   - boss debuffs: Sunder (any and 5 stacks), Expose, Thunder Clap, CoE, Faerie Fire, etc.
     uptime per pull, plus who cast them
   - totems: share of boss-pull time each shaman's totems were down, from their casts
   - deaths: killing blow, and whether the player used an HP pot or healthstone first
-  - dispels per player, and what they removed
-  - interrupts and CC (stuns landed / cast) per player across the whole log
+  - dispels per player, what they removed, and how long each debuff stayed up first
+  - interrupts and CC (stuns landed / cast) per player across the whole log, and how
+    many casts of each kicked spell went off anyway
+  - parries: who got parried by a boss, and how many extra boss swings that cost
 """
 
 from __future__ import annotations
 
+import json
 import logging
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from datetime import datetime
+from statistics import median
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -30,11 +37,16 @@ from analysis import (
     CC_SPELLS,
     CORE_DEBUFFS,
     DEBUFF_BY_AURA,
+    DEBUFF_CLASSES,
     DISPEL_COLUMNS,
     DISPEL_KINDS,
     ELIXIR_GROUPS,
+    ENCHANT_SLOTS,
+    MELEE,
     MELEE_CLASSES,
     MELEE_SPECS,
+    PARRY,
+    SLOT_NAMES,
     SUNDER_FULL,
     TOTEM_CALL,
     TOTEM_COLUMNS,
@@ -44,14 +56,18 @@ from analysis import (
     Fight,
     Interval,
     boss_fights,
+    cast_outcomes,
     classify_buff,
     classify_cast,
     clip,
     covered,
     death_rows,
     debuff_intervals,
+    debuff_windows,
     dur,
     elixir_group,
+    gear_audit,
+    haste_cuts,
     id_filter,
     incomplete_notes,
     mmss,
@@ -59,25 +75,40 @@ from analysis import (
     zone_bosses,
     zone_name,
 )
-from render import CLASS_COLORS, count_td, esc, page, pct_td, table, td
+from render import (
+    CLASS_COLORS,
+    cards,
+    count_td,
+    esc,
+    gap_td,
+    none_td,
+    page,
+    pct_td,
+    secs_td,
+    table,
+    td,
+)
 from wcl import WclClient
 
 log = logging.getLogger(__name__)
 
 # Bump when the report's content or layout changes: every report in the manifest is
 # rebuilt on the next run.
-REPORT_VERSION = 10
+REPORT_VERSION = 11
 
 ROLE_ORDER = {"Tank": 0, "Healer": 1, "DPS": 2}
 SECTIONS = {
     "overview": "Overview",
+    "flow": "Raid flow",
     "consumables": "Consumables",
+    "gear": "Gear",
     "debuffs": "Debuffs",
     "totems": "Totems",
     "deaths": "Deaths",
     "dispels": "Dispels",
     "interrupts": "Interrupts",
     "cc": "CC",
+    "parries": "Parries",
 }
 
 REPORT_Q = """
@@ -87,6 +118,7 @@ query($c:String!){ reportData{ report(code:$c){
     id name encounterID kill startTime endTime size difficulty fightPercentage friendlyPlayers
     enemyNPCs{ id }
   }
+  allFights: fights{ id encounterID startTime endTime }
   masterData{ abilities{ gameID name } actors{ id name type subType petOwner } }
 } } }"""
 
@@ -106,6 +138,11 @@ query($c:String!, $f:[Int], $d:TableDataType){
 PLAYERS_Q = """
 query($c:String!, $f:[Int]){ reportData{ report(code:$c){ playerDetails(fightIDs:$f) } } }
 """
+
+
+# endTime for later pages of a fight-ID request: past the end of any log, the fights
+# still bound the events.
+OPEN_END = 10**12
 
 
 class NoBossPulls(Exception):
@@ -137,6 +174,9 @@ def fetch_events(
         page_ = client.gql(EVENTS_Q, variables)["reportData"]["report"]["events"]
         out += page_["data"]
         start = page_.get("nextPageTimestamp")
+        # A page with a startTime and no endTime comes back empty, which used to drop
+        # every page after the first on fight-ID requests.
+        end = end if end is not None else OPEN_END
         if not start:
             return out
 
@@ -171,6 +211,41 @@ def fetch_buff_bands(
     return bands
 
 
+# How much of each pull's start to look at for who started it, and pulls per request.
+PULL_START_MS = 5000
+PULL_EVENTS = 200
+PULL_CHUNK = 10
+# A non-tank who opens this little ahead of the tank pulled with them, not for them.
+PULL_GRACE_MS = 1000
+PULL_STREAMS = (
+    ("d", "DamageDone", "Friendlies"),
+    ("t", "DamageTaken", "Friendlies"),
+    ("b", "Debuffs", "Enemies"),
+)
+
+
+def fetch_pull_starts(
+    client: WclClient, code: str, fights: list[Fight]
+) -> dict[int, dict[str, list[dict[str, Any]]]]:
+    """The first seconds of each pull: damage dealt ("d") and taken ("t") by friendlies,
+    and debuffs put on enemies ("b"). One aliased request per PULL_CHUNK pulls."""
+    out: dict[int, dict[str, list[dict[str, Any]]]] = {}
+    for i in range(0, len(fights), PULL_CHUNK):
+        chunk = fights[i : i + PULL_CHUNK]
+        parts = [
+            f"{alias}{f['id']}: events(startTime:{f['startTime']}, "
+            f"endTime:{f['startTime'] + PULL_START_MS}, dataType:{data_type}, "
+            f"hostilityType:{hostility}, limit:{PULL_EVENTS}){{ data }}"
+            for f in chunk
+            for alias, data_type, hostility in PULL_STREAMS
+        ]
+        q = f"query($c:String!){{ reportData{{ report(code:$c){{ {' '.join(parts)} }} }} }}"
+        data = client.gql(q, {"c": code})["reportData"]["report"]
+        for f in chunk:
+            out[f["id"]] = {a: data[f"{a}{f['id']}"]["data"] for a, _, _ in PULL_STREAMS}
+    return out
+
+
 def player_roles(client: WclClient, code: str, fight_ids: list[int]) -> dict[int, tuple[str, str]]:
     details = client.gql(PLAYERS_Q, {"c": code, "f": fight_ids})["reportData"]["report"]
     roles: dict[int, tuple[str, str]] = {}
@@ -188,6 +263,16 @@ def fight_label(fight: Fight, code: str, host: str) -> str:
         result = f'<span class="bad-t">wipe {fight.get("fightPercentage") or 0:.0f}%</span>'
     link = f"https://{host}/reports/{code}#fight={fight['id']}"
     return f'<a href="{esc(link)}">{esc(fight["name"])}</a> {result}'
+
+
+def lead_td(lead: int | None, tank: bool, seen: int) -> str:
+    """How long after a non-tank started the pull the tank engaged. `lead` is None when
+    no tank showed up in the `seen` ms of events after the opener."""
+    if tank:
+        return none_td()
+    if lead is None:
+        return td(f"over {seen / 1000:.1f}s", sort=seen, css="bad" if seen > PULL_GRACE_MS else "")
+    return td(f"{lead / 1000:.1f}s", sort=lead)
 
 
 class Report:
@@ -359,8 +444,33 @@ class Report:
         ]
         self.deaths = death_rows(deaths, self.consumable_casts, self.fights)
         self.dispels = fetch_events(self.client, self.code, "Dispels", self.fight_ids)
+        # How long each dispelled debuff stayed on players: its applications and ticks.
+        cleansed = {
+            e["extraAbilityGameID"]
+            for e in self.dispels
+            if e.get("type") == "dispel" and not e.get("isBuff") and "extraAbilityGameID" in e
+        }
+        self.debuff_windows = [
+            w
+            for w in debuff_windows(
+                self.events_for("Debuffs", cleansed, boss_pulls=True),
+                self.dispels,
+                self.events_for("DamageTaken", cleansed, boss_pulls=True),
+                self.fights,
+            )
+            if w["target"] in self.players
+        ]
         # Interrupts and CC cover the whole log: in practice they happen on trash.
         self.interrupts = fetch_events(self.client, self.code, "Interrupts", span=span)
+        # Every cast of a spell someone kicked, to count the ones that went off anyway.
+        kicked = {
+            e["extraAbilityGameID"]
+            for e in self.interrupts
+            if e.get("type") == "interrupt" and "extraAbilityGameID" in e
+        }
+        self.cast_outcomes = cast_outcomes(
+            self.events_for("Casts", kicked, hostility="Enemies"), self.interrupts
+        )
         cc_ids = {g for g, n in names.items() if n in CC_SPELLS}
         self.cc_casts = self.events_for("Casts", cc_ids, event_type="cast")
         # A stun that lands is a debuff on its target; an immune or resisted one isn't.
@@ -372,9 +482,15 @@ class Report:
         # Pulls with a gear/aura snapshot, per player. A pull without one (the log
         # started mid-pull) shows no buff applied before it, so uptime leaves it out.
         self.snapshot_fights: defaultdict[int, set[int]] = defaultdict(set)
+        # Each player's gear at their last snapshot of the night.
+        self.gear: dict[int, list[dict[str, Any]]] = {}
+        latest: dict[int, int] = {}
         for e in fetch_events(self.client, self.code, "CombatantInfo", self.fight_ids):
             gear = e.get("gear") or []
             self.snapshot_fights[e["sourceID"]].add(e.get("fight", -1))
+            if gear and e["timestamp"] >= latest.get(e["sourceID"], -1):
+                latest[e["sourceID"]] = e["timestamp"]
+                self.gear[e["sourceID"]] = gear
             if len(gear) > 15 and gear[15].get("temporaryEnchant"):
                 self.weapon_buffed[e["sourceID"]] += 1
 
@@ -401,10 +517,125 @@ class Report:
         )
 
         wf_ids = {g for g, n in names.items() if n == WINDFURY}
-        wf_hits = self.events_for("DamageDone", wf_ids, event_type="damage", boss_pulls=True)
+        # No event_type filter: the API's `type = "damage"` drops parried, dodged and missed
+        # hits, and an avoided proc is still a proc.
+        wf_hits = self.events_for("DamageDone", wf_ids, boss_pulls=True)
         self.wf_procs: Counter[int] = Counter(
-            self.by_player(e.get("sourceID", -1)) for e in wf_hits if e.get("fight") in self.fights
+            self.by_player(e.get("sourceID", -1))
+            for e in wf_hits
+            if e.get("type") == "damage" and e.get("fight") in self.fights
         )
+        self.load_parries()
+        self.load_openers()
+
+    def load_openers(self) -> None:
+        """Who started each pull: the first friendly to deal damage, debuff an enemy or
+        get hit, and when a tank first did."""
+        self.openers: dict[int, dict[str, Any]] = {}
+        pulls = sorted(self.fights.values(), key=lambda f: f["startTime"])
+        for fid, streams in fetch_pull_starts(self.client, self.code, pulls).items():
+            # A stream that hit the event cap shows nothing after its last event, so a
+            # tank missing from what was fetched is only known absent until then.
+            seen_until = min(
+                [es[-1]["timestamp"] for es in streams.values() if len(es) >= PULL_EVENTS]
+                + [self.fights[fid]["startTime"] + PULL_START_MS]
+            )
+            acts: list[tuple[int, int, str]] = []
+            for e in streams["d"] + streams["b"]:
+                if e.get("type") not in ("damage", "applydebuff"):
+                    continue
+                src, target = e.get("sourceID", -1), e.get("targetID", -1)
+                pid = self.by_player(src)
+                if pid not in self.players or self.by_player(target) in self.players:
+                    continue
+                spell = self.abilities.get(e["abilityGameID"], "?")
+                how = f"{spell} on {self.actor_names.get(target, '?')}"
+                if src != pid:
+                    how = f"{self.actor_names.get(src, '?')} (pet): {how}"
+                acts.append((e["timestamp"], pid, how))
+            for e in streams["t"]:
+                pid = self.by_player(e.get("targetID", -1))
+                src = e.get("sourceID", -1)
+                if e.get("type") != "damage" or pid not in self.players:
+                    continue
+                # Friendly fire, or no source at all (falling, lava): not a pull.
+                if src not in self.actor_names or self.by_player(src) in self.players:
+                    continue
+                acts.append((e["timestamp"], pid, f"hit by {self.actor_names.get(src, '?')}"))
+            if not acts:
+                continue
+            t, pid, how = min(acts)
+            tank_t = min((a[0] for a in acts if self.is_tank(a[1])), default=None)
+            self.openers[fid] = {
+                "t": t,
+                "pid": pid,
+                "how": how,
+                "tank_t": tank_t,
+                "seen": max(seen_until - t, 0),
+            }
+
+    def load_parries(self) -> None:
+        """Parries on the bosses, and each one's cut to the boss's swing timer.
+
+        The API's filter can't select by hitType, so this fetches every hit on a boss. It
+        selects bosses by name: `target.id` matches nothing. And no `type = "damage"`: that
+        drops the parried, dodged and missed hits this is after.
+        """
+        bosses = set().union(*self.boss_ids.values())
+        names = sorted({json.dumps(self.actor_names.get(b, "")) for b in bosses})
+        # No enemies on any pull: an empty `in ()` filter would fail the whole report.
+        hits = (
+            fetch_events(
+                self.client,
+                self.code,
+                "DamageDone",
+                self.fight_ids,
+                filt=f"target.name in ({', '.join(names)})",
+            )
+            if names
+            else []
+        )
+        swings = self.events_for("DamageTaken", {MELEE}, boss_pulls=True)
+        # Keyed per boss instance: on a council fight each boss has its own swing timer.
+        swing_times: defaultdict[tuple[int, int, int], list[int]] = defaultdict(list)
+        for e in swings:
+            f = e.get("fight", -1)
+            if e.get("type") != "damage":
+                continue
+            if f in self.fights and e.get("sourceID") in self.boss_ids[f]:
+                swing_times[f, e["sourceID"], e.get("sourceInstance", 0)].append(e["timestamp"])
+        parried: defaultdict[tuple[int, int, int], list[dict[str, Any]]] = defaultdict(list)
+        for e in hits:
+            f = e.get("fight", -1)
+            if (
+                e.get("hitType") == PARRY
+                and f in self.fights
+                and e.get("targetID") in self.boss_ids[f]
+            ):
+                parried[f, e["targetID"], e.get("targetInstance", 0)].append(e)
+
+        self.boss_swings: Counter[int] = Counter()
+        self.swing_periods: defaultdict[int, list[float]] = defaultdict(list)
+        # One row per parry: fight, credited player, who swung (a pet or the player),
+        # ability, and the extra boss swings it caused (ms cut / normal swing time).
+        self.parries: list[dict[str, Any]] = []
+        for key in sorted(swing_times.keys() | parried.keys()):
+            fid = key[0]
+            self.boss_swings[fid] += len(swing_times[key])
+            evs = parried[key]
+            period, cuts = haste_cuts(swing_times[key], [e["timestamp"] for e in evs])
+            if period:
+                self.swing_periods[fid].append(period)
+            for e, cut in zip(evs, cuts, strict=True):
+                self.parries.append(
+                    {
+                        "fight": fid,
+                        "pid": self.by_player(e.get("sourceID", -1)),
+                        "source": e.get("sourceID", -1),
+                        "ability": self.abilities.get(e["abilityGameID"], "?"),
+                        "extra": cut / period if period else None,
+                    }
+                )
 
     # ------------------------------------------------------------ sections
 
@@ -443,17 +674,115 @@ class Report:
         kills = sum(f["kill"] for f in fights)
         boss_ms = sum(dur(f) for f in fights)
         missed = sum(d["status"] == "missed" for d in self.deaths)
-        cards = [
+        headline = [
             ("Bosses killed", kills),
             ("Wipes", len(fights) - kills),
             ("Boss time", mmss(boss_ms / 1000)),
             ("Deaths on bosses", len(self.deaths)),
             ("Deaths w/o HP pot (pot ready)", missed),
         ]
-        cards_html = "".join(f'<div class="card"><b>{esc(v)}</b>{esc(k)}</div>' for k, v in cards)
         return (
-            f'<section id="overview"><h2>Overview</h2><div class="cards">{cards_html}</div>'
+            f'<section id="overview"><h2>Overview</h2>{cards(headline)}'
             + table(["Pull", "Duration", "Deaths", "Players"], rows)
+            + "</section>"
+        )
+
+    def section_flow(self) -> str:
+        pulls = sorted(self.fights.values(), key=lambda f: f["startTime"])
+        every = sorted(self.meta.get("allFights") or pulls, key=lambda f: f["startTime"])
+        boss_iv = [(f["startTime"], f["endTime"]) for f in pulls]
+        other_iv = [(f["startTime"], f["endTime"]) for f in every if f["id"] not in self.fights]
+        raid_ms = max(f["endTime"] for f in every) - min(f["startTime"] for f in every)
+        boss_ms, trash_ms = covered(boss_iv), covered(other_iv)
+        idle_ms = raid_ms - covered(boss_iv + other_iv)
+        headline = [
+            ("Raid time", mmss(raid_ms / 1000)),
+            ("On bosses", mmss(boss_ms / 1000)),
+            ("On trash", mmss(trash_ms / 1000)),
+            ("Out of combat", mmss(idle_ms / 1000)),
+        ]
+        rows = []
+        prev_end: int | None = None
+        for f in pulls:
+            start = f["startTime"]
+            before = [g["endTime"] for g in every if g["endTime"] <= start]
+            idle = start - max(before) if before else None
+            since = start - prev_end if prev_end is not None else None
+            prev_end = f["endTime"]
+            clock = datetime.fromtimestamp((self.meta["startTime"] + start) / 1000, self.tz)
+            row = [
+                td(self.label(f), sort=start),
+                td(f"{clock:%H:%M}", sort=start),
+                td(mmss(dur(f) / 1000), sort=dur(f)),
+                gap_td(since),
+                gap_td(idle),
+            ]
+            o = self.openers.get(f["id"])
+            if o is None:
+                row += [td("?", css="muted"), td("nothing logged", css="muted"), none_td()]
+            else:
+                tank = self.is_tank(o["pid"])
+                lead = o["tank_t"] - o["t"] if not tank and o["tank_t"] is not None else None
+                early = not tank and (lead if lead is not None else o["seen"]) > PULL_GRACE_MS
+                row += [
+                    self.player_td(o["pid"]),
+                    td(esc(o["how"]), css="bad small" if early else "small"),
+                    lead_td(lead, tank, o["seen"]),
+                ]
+            rows.append(row)
+        return (
+            '<section id="flow"><h2>Raid flow</h2>'
+            '<p class="small">Raid time runs from the first fight to the last, trash included. '
+            "Out of combat = raid time not in any fight. Per pull: time since the last boss pull "
+            "ended, and since the raid was last in combat (trash included). Started by = the "
+            "first player to hit or debuff an enemy, or to be hit, in the pull's first "
+            f"{PULL_START_MS // 1000} seconds; red when not a tank and more than "
+            f"{PULL_GRACE_MS // 1000}s ahead of one, with how long the tank took to engage "
+            "after. A pet's pull counts for its owner.</p>"
+            + cards(headline)
+            + table(
+                [
+                    "Pull",
+                    "Pulled at",
+                    "Duration",
+                    "Since last boss",
+                    "Out of combat before",
+                    "Started by",
+                    "How",
+                    "Tank engaged after",
+                ],
+                rows,
+            )
+            + "</section>"
+        )
+
+    def section_gear(self) -> str:
+        rows = []
+        for pid in self.sorted_players(self.gear):
+            missing, empty = gear_audit(self.gear[pid])
+            slots = dict(zip(SLOT_NAMES, self.gear[pid], strict=False))
+            row = [self.player_td(pid), self.role_td(pid)]
+            for slot in ENCHANT_SLOTS:
+                if slot in missing:
+                    row.append(td("✘", sort=0, css="bad"))
+                elif slots.get(slot, {}).get("id"):
+                    row.append(td("✔", sort=1, css="good-t"))
+                else:
+                    row.append(td("—", sort=2, css="muted"))
+            row += [
+                td(str(len(missing)), sort=len(missing), css="bad" if missing else "muted"),
+                td(esc(", ".join(empty) or "—"), sort=len(empty), css="bad" if empty else "muted"),
+            ]
+            rows.append(row)
+        unseen = sorted(self.players[p]["name"] for p in self.players if p not in self.gear)
+        note = f" No gear snapshot for {esc(', '.join(unseen))}." if unseen else ""
+        return (
+            '<section id="gear"><h2>Gear</h2>'
+            '<p class="small">From each player\'s last gear snapshot of the night. ✘ = an item '
+            "with no permanent enchant (not head or shoulders, which need raid reputation). "
+            "— = nothing in the slot, normal for the off-hand with a two-hander. Empty slots "
+            f"lists anything else left empty.{note}</p>"
+            + table(["Player", "Role", *ENCHANT_SLOTS, "Missing", "Empty slots"], rows)
             + "</section>"
         )
 
@@ -558,18 +887,47 @@ class Report:
                 cols.append(ARMOR)
         return cols
 
+    def could_apply(self, col: str, pids: Iterable[int]) -> list[str]:
+        """Names of the players in `pids` expected to keep this debuff column up."""
+        wanted = DEBUFF_CLASSES.get(col, set())
+        return sorted(
+            p["name"]
+            for p in (self.players[pid] for pid in pids if pid in self.players)
+            if p["class"] in wanted or f"{p['class']} {p['role']}" in wanted
+        )
+
+    def could_apply_title(self, col: str, who: list[str]) -> str:
+        if who:
+            return "Expected from: " + ", ".join(who)
+        wanted = DEBUFF_CLASSES.get(col)
+        if not wanted:
+            return "Not expected on its own: see the armor column"
+        return f"No {' or '.join(sorted(wanted))} on this pull"
+
     def section_debuffs(self) -> str:
         cols = self.debuff_columns()
         rows = []
         fights = sorted(self.fights.values(), key=lambda f: f["startTime"])
         for f in fights:
             row = [td(self.label(f), sort=f["startTime"]), td(mmss(dur(f) / 1000), sort=dur(f))]
-            row += [pct_td(covered(self.debuffs.get((f["id"], c), [])) / dur(f)) for c in cols]
+            for c in cols:
+                who = self.could_apply(c, f["friendlyPlayers"])
+                row.append(
+                    pct_td(
+                        covered(self.debuffs.get((f["id"], c), [])) / dur(f),
+                        expected=bool(who),
+                        title=self.could_apply_title(c, who),
+                    )
+                )
             rows.append(row)
         total = sum(dur(f) for f in fights)
+        everyone = {p for f in fights for p in f["friendlyPlayers"]}
         foot = [td("All pulls (time weighted)"), td(mmss(total / 1000))]
         foot += [
-            pct_td(sum(covered(self.debuffs.get((f["id"], c), [])) for f in fights) / total)
+            pct_td(
+                sum(covered(self.debuffs.get((f["id"], c), [])) for f in fights) / total,
+                expected=bool(self.could_apply(c, everyone)),
+            )
             for c in cols
         ]
 
@@ -591,7 +949,10 @@ class Report:
             '<section id="debuffs"><h2>Boss debuffs</h2>'
             '<p class="small">Share of each pull the boss had the debuff. With several bosses '
             "up at once, any one of them having it counts. Sunder 5x is a full stack; the armor "
-            "column counts 5x Sunder or Expose, since they don't stack.</p>"
+            "column counts 5x Sunder or Expose, since they don't stack. A debuff is only "
+            "expected (colored) on a pull with someone whose job it is: Sunder, Thunder Clap "
+            "and Demo need a tank of that class, Expose only counts in the armor column, the "
+            "rest need the class. Hover a cell for who that was.</p>"
             + table(["Pull", "Duration", *cols], rows, foot)
             + "<h3>Casts on boss pulls</h3>"
             + table(["Player", "Role", *cast_cols], cast_rows)
@@ -731,6 +1092,30 @@ class Report:
             [td(esc(name)), td(esc(kind)), td(str(n), sort=n)]
             for (name, kind), n in removed.most_common(20)
         ]
+        windows: defaultdict[int, list[dict[str, Any]]] = defaultdict(list)
+        for w in self.debuff_windows:
+            windows[w["ability"]].append(w)
+        speed_rows = []
+        for ability, ws in sorted(windows.items(), key=lambda kv: -len(kv[1])):
+            waits = [w["end"] - w["start"] for w in ws if w["dispelled"]]
+            missed = len(ws) - len(waits)
+            ticks = sum(w["ticks"] for w in ws)
+            ticks_missed = sum(w["ticks"] for w in ws if not w["dispelled"])
+            speed_rows.append(
+                [
+                    td(esc(self.abilities.get(ability, "?"))),
+                    td(str(len(ws)), sort=len(ws)),
+                    count_td(len(waits)),
+                    td(str(missed), sort=missed, css="bad" if missed else "muted"),
+                    secs_td(median(waits) if waits else None),
+                    secs_td(max(waits, default=None)),
+                    td(
+                        str(ticks),
+                        sort=ticks,
+                        title=f"{ticks - ticks_missed} before a dispel, {ticks_missed} never dispelled",
+                    ),
+                ]
+            )
         return (
             '<section id="dispels"><h2>Dispels</h2>'
             '<p class="small">Boss pulls only. Grouped by the spell used, so a paladin\'s Cleanse '
@@ -739,13 +1124,29 @@ class Report:
             + table(["Player", "Role", *cols, "Total"], rows)
             + "<h3>What got removed</h3>"
             + table(["Debuff / buff", "Type", "Count"], removed_rows)
+            + "<h3>How fast</h3>"
+            '<p class="small">Every time a debuff the raid dispelled at least once went on a '
+            "player during a boss pull. Wait = application to dispel. Not dispelled = it ran "
+            "out, the player died with it, or it was still up when the pull ended. Ticks = its "
+            "damage ticks while it was up (hover for the split).</p>"
+            + table(
+                [
+                    "Debuff",
+                    "Applied",
+                    "Dispelled",
+                    "Not dispelled",
+                    "Median wait",
+                    "Slowest",
+                    "Ticks taken",
+                ],
+                speed_rows,
+            )
             + "</section>"
         )
 
     def section_interrupts(self) -> str:
         counts: defaultdict[int, Counter[str]] = defaultdict(Counter)
         on_boss: Counter[int] = Counter()
-        kicked: Counter[str] = Counter()
         for e in self.interrupts:
             if e.get("type") != "interrupt":
                 continue
@@ -754,7 +1155,6 @@ class Report:
                 continue
             counts[pid][self.abilities.get(e["abilityGameID"], "?")] += 1
             on_boss[pid] += e.get("fight") in self.fights
-            kicked[self.abilities.get(e.get("extraAbilityGameID", -1), "?")] += 1
         rows = [
             [
                 self.player_td(pid),
@@ -768,7 +1168,21 @@ class Report:
             ]
             for pid in self.sorted_players(counts)
         ]
-        kicked_rows = [[td(esc(s)), td(str(n), sort=n)] for s, n in kicked.most_common(20)]
+        kicked_rows = []
+        for spell, c in sorted(self.cast_outcomes.items(), key=lambda kv: -kv[1]["interrupted"]):
+            other = c["started"] - c["interrupted"] - c["completed"]
+            kicked_rows.append(
+                [
+                    td(esc(self.abilities.get(spell, "?"))),
+                    count_td(c["interrupted"]),
+                    td(
+                        str(c["completed"]),
+                        sort=c["completed"],
+                        css="bad" if c["completed"] else "muted",
+                    ),
+                    count_td(max(other, 0)),
+                ]
+            )
         return (
             '<section id="interrupts"><h2>Interrupts</h2>'
             '<p class="small">Whole log, trash included: interrupts rarely happen on bosses. '
@@ -776,7 +1190,10 @@ class Report:
             "not.</p>"
             + table(["Player", "Role", "Interrupts", "On bosses", "With"], rows)
             + "<h3>What got interrupted</h3>"
-            + table(["Spell", "Count"], kicked_rows)
+            '<p class="small">Every cast of a spell someone kicked at least once: interrupted, '
+            "completed (went off, red), or stopped another way (stunned, the caster died or "
+            "moved). A kickable spell nobody kicked all night isn't listed.</p>"
+            + table(["Spell", "Interrupted", "Completed", "Stopped otherwise"], kicked_rows)
             + "</section>"
         )
 
@@ -826,6 +1243,119 @@ class Report:
             + "</section>"
         )
 
+    def is_tank(self, pid: int) -> bool:
+        return pid in self.players and self.players[pid]["role"] == "Tank"
+
+    def section_parries(self) -> str:
+        fights = sorted(self.fights.values(), key=lambda f: f["startTime"])
+        by_fight: defaultdict[int, list[dict[str, Any]]] = defaultdict(list)
+        for p in self.parries:
+            by_fight[p["fight"]].append(p)
+        pull_rows = []
+        for f in fights:
+            mine = by_fight[f["id"]]
+            periods = self.swing_periods.get(f["id"], [])
+            # None: no boss on the pull had enough clean swings to model haste.
+            extra = sum(p["extra"] or 0 for p in mine) if periods else None
+            others = sum(p["extra"] or 0 for p in mine if not self.is_tank(p["pid"]))
+            n_tank = sum(self.is_tank(p["pid"]) for p in mine)
+            swings = self.boss_swings[f["id"]]
+            pull_rows.append(
+                [
+                    td(self.label(f), sort=f["startTime"]),
+                    td(mmss(dur(f) / 1000), sort=dur(f)),
+                    td(
+                        " / ".join(f"{p / 1000:.1f}s" for p in periods) or "n/a",
+                        sort=min(periods, default=0),
+                        css="" if periods else "muted",
+                    ),
+                    count_td(swings),
+                    count_td(n_tank),
+                    count_td(len(mine) - n_tank),
+                    none_td() if extra is None else td(f"{extra:.1f}", sort=f"{extra:.2f}"),
+                    none_td()
+                    if extra is None
+                    else td(
+                        f"{others:.1f}", sort=f"{others:.2f}", css="bad" if others >= 1 else ""
+                    ),
+                    none_td()
+                    if extra is None or not swings
+                    else td(f"{extra / swings:.0%}", sort=f"{extra / swings:.4f}"),
+                ]
+            )
+
+        by_pid: defaultdict[int, list[dict[str, Any]]] = defaultdict(list)
+        for p in self.parries:
+            if p["pid"] in self.players:
+                by_pid[p["pid"]].append(p)
+        rows = []
+        totals = [0, 0, 0.0]
+        for pid in self.sorted_players(by_pid):
+            mine = by_pid[pid]
+            hasted = sum(1 for p in mine if p["extra"])
+            extra = sum(p["extra"] or 0 for p in mine)
+            what = Counter(
+                p["ability"]
+                if p["source"] == pid
+                else f"{self.actor_names.get(p['source'], '?')} (pet)"
+                for p in mine
+            )
+            tank = self.is_tank(pid)
+            totals[0] += len(mine)
+            totals[1] += hasted
+            totals[2] += extra
+            rows.append(
+                [
+                    self.player_td(pid),
+                    self.role_td(pid),
+                    td(str(len(mine)), sort=len(mine)),
+                    count_td(hasted),
+                    td(f"{extra:.1f}", sort=f"{extra:.2f}", css="" if tank or extra < 1 else "bad"),
+                    td(esc(", ".join(f"{a} ×{n}" for a, n in what.most_common())), css="small"),
+                ]
+            )
+        foot = [
+            td("Raid total"),
+            td(""),
+            td(str(totals[0])),
+            td(str(totals[1])),
+            td(f"{totals[2]:.1f}"),
+            td(""),
+        ]
+        return (
+            '<section id="parries"><h2>Parries</h2>'
+            '<p class="small">Attacks the boss parried on boss pulls, by who made them; a pet\'s '
+            "count for its owner. Tanks stand in front, so their parries can't be avoided; anyone "
+            "else parried was in front of the boss. A parry speeds up the boss's next swing: "
+            "with over 60% of the swing left it loses 40% of a swing, with 20-60% left it drops "
+            "to 20%. Hastened = parries that did that, and extra boss swings = the swing time they "
+            "cut, in swings, from the boss's normal swing time (the median gap between its swings "
+            "with no parry in between; that vanilla rule matched Forever's logs exactly). Red "
+            "when a non-tank cost a whole extra swing or more. n/a when the boss swung too little "
+            "to tell its swing time.</p>"
+            + table(
+                [
+                    "Pull",
+                    "Duration",
+                    "Boss swing time",
+                    "Boss swings",
+                    "Tank parries",
+                    "Other parries",
+                    "Extra swings",
+                    "From non-tanks",
+                    "Share of swings",
+                ],
+                pull_rows,
+            )
+            + "<h3>By player</h3>"
+            + table(
+                ["Player", "Role", "Parried", "Hastened", "Extra boss swings", "What got parried"],
+                rows,
+                foot,
+            )
+            + "</section>"
+        )
+
     def incomplete_banner(self) -> str:
         if not self.notes:
             return ""
@@ -844,13 +1374,16 @@ class Report:
         url = f"https://{self.client.host}/reports/{self.code}"
         sections = [
             self.section_overview(),
+            self.section_flow(),
             self.section_consumables(),
+            self.section_gear(),
             self.section_debuffs(),
             self.section_totems(),
             self.section_deaths(),
             self.section_dispels(),
             self.section_interrupts(),
             self.section_cc(),
+            self.section_parries(),
         ]
         nav = '<a href="../">All reports</a>' + "".join(
             f'<a href="#{s}">{label}</a>' for s, label in SECTIONS.items()
