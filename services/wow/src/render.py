@@ -6,6 +6,8 @@ from __future__ import annotations
 import html
 from collections.abc import Iterable, Sequence
 
+from analysis import mmss
+
 CLASS_COLORS = {
     "Druid": "#FF7C0A",
     "Hunter": "#AAD372",
@@ -95,11 +97,35 @@ def td(content: str, sort: object = None, css: str = "", title: str | None = Non
     return f"<td{attrs}>{content}</td>"
 
 
+def none_td(title: str | None = None) -> str:
+    """An empty cell that sorts below every value."""
+    return td("—", sort=-1, css="muted", title=title)
+
+
+def cards(items: Iterable[tuple[str, object]]) -> str:
+    """Headline numbers: (label, value) pairs."""
+    body = "".join(f'<div class="card"><b>{esc(v)}</b>{esc(k)}</div>' for k, v in items)
+    return f'<div class="cards">{body}</div>'
+
+
 def pct_td(value: float | None, expected: bool = True, title: str | None = None) -> str:
     if value is None or (not value and not expected):
-        return td("—", sort=-1, css="muted", title=title)
+        return none_td(title)
     css = "good" if value >= 0.9 else "ok" if value >= 0.6 else "bad"
     return td(f"{value:.0%}", sort=f"{value:.4f}", css=css, title=title)
+
+
+def secs_td(ms: float | None) -> str:
+    if ms is None:
+        return none_td()
+    return td(f"{ms / 1000:.1f}s", sort=f"{ms:.0f}")
+
+
+def gap_td(ms: int | None) -> str:
+    """A gap between fights as m:ss; — for none (the first pull)."""
+    if ms is None:
+        return none_td()
+    return td(mmss(ms / 1000), sort=ms)
 
 
 def count_td(n: int, bad_if_zero: bool = False) -> str:

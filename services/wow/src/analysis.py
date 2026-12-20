@@ -9,8 +9,11 @@ to track more.
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
+from itertools import pairwise
+from statistics import median
 from typing import Any
 
 Event = dict[str, Any]
@@ -50,6 +53,29 @@ CORE_DEBUFFS = (
 DEBUFF_BY_AURA = {a: col for col, names in BOSS_DEBUFFS.items() for a in names}
 SUNDER_FULL = "Sunder 5x"
 ARMOR = "Armor (5x Sunder or Expose)"
+# Who is expected to keep each debuff column up: a class, or "<class> Tank" for that
+# class only when tanking. A column is only expected (red when low) on a pull with one
+# of them in the raid. Sunder, Thunder Clap and Demo are a tank's job: a lone DPS warrior
+# isn't expected to keep 5 Sunders up. Expose only counts through the armor column,
+# since a raid with a warrior tank sunders instead.
+DEBUFF_CLASSES: dict[str, set[str]] = {
+    "Sunder Armor": {"Warrior Tank"},
+    SUNDER_FULL: {"Warrior Tank"},
+    "Expose Armor": set(),
+    ARMOR: {"Warrior Tank", "Rogue"},
+    "Thunder Clap": {"Warrior Tank"},
+    "Curse of the Elements": {"Warlock"},
+    "Faerie Fire": {"Druid"},
+    "Demoralizing": {"Warrior Tank", "Druid Tank"},
+    "Curse of Recklessness": {"Warlock"},
+    "Curse of Shadow": {"Warlock"},
+    "Judgement of Wisdom": {"Paladin"},
+    "Judgement of Light": {"Paladin"},
+    "Judgement of the Crusader": {"Paladin"},
+    "Hunter's Mark": {"Hunter"},
+    "Winter's Chill": {"Mage"},
+    "Fire Vulnerability": {"Mage"},
+}
 
 # Vanilla consumables whose buff isn't named after the item. Anything named "Flask of ..."
 # or "... Elixir ..." is picked up by name, which covers Forever's custom ones.
@@ -58,6 +84,10 @@ FLASKS = {
     17627: "Distilled Wisdom",
     17628: "Supreme Power",
     17629: "Chromatic Resistance",
+    # Forever's Hyjal flasks. Only Aggression has been seen in a log; Natural Accuracy,
+    # Precision and Swiftness are picked up by their "Flask of ..." name until their
+    # IDs are known.
+    1293741: "Natural Aggression",
 }
 ELIXIRS = {
     11405: "Giants",
@@ -511,3 +541,194 @@ def incomplete_notes(
             f"{last['name']}: the logger may have stopped mid-raid."
         )
     return notes
+
+
+MELEE = 1  # ability ID of a white melee swing
+PARRY = 8  # hitType of a parried damage event
+
+# Parry haste: a boss that parries speeds up its next swing. With more than 60% of the
+# swing left it loses 40% of a swing; with 20-60% left it drops to 20% left; under 20%
+# left nothing changes. So: time left -> max(left - 40%, 20%) when over 20%. This is vanilla's rule, and it matched Forever exactly on the
+# December 2026 raids: the gap to the next swing after a lone parry was what it predicts
+# at every point of the swing.
+HASTE_CUT = 0.4
+HASTE_FLOOR = 0.2
+# Fewer parry-free swing gaps than this on a pull and its normal swing time is a guess.
+MIN_CLEAN_GAPS = 5
+
+
+def haste_cuts(swings: Sequence[int], parries: Sequence[int]) -> tuple[float | None, list[float]]:
+    """One boss on one pull: its normal swing time (median gap between swings with no
+    parry in it) and the ms each parry took off its swing timer, in the order given.
+    No swing time, and no cuts, when it has too few clean gaps to tell.
+
+    A parry counts against the swing timer since the boss's last swing, so one where the
+    boss had stopped swinging (moving, casting) past its normal time does nothing. Parries
+    after the last swing of the pull are left out: no later swing shows the boss was
+    still swinging.
+    """
+    swings = sorted(swings)
+    cuts = [0.0] * len(parries)
+    hit = sorted(parries)
+    clean = [b - a for a, b in pairwise(swings) if bisect_right(hit, a) == bisect_right(hit, b - 1)]
+    if len(clean) < MIN_CLEAN_GAPS:
+        return None, cuts
+    period = median(clean)
+    due: dict[int, float] = {}
+    for i in sorted(range(len(parries)), key=parries.__getitem__):
+        t = parries[i]
+        k = bisect_right(swings, t) - 1
+        if k < 0 or k >= len(swings) - 1:
+            continue
+        next_due = due.get(k, swings[k] + period)
+        if next_due - t <= HASTE_FLOOR * period:
+            continue
+        new = max(next_due - HASTE_CUT * period, t + HASTE_FLOOR * period)
+        cuts[i] = next_due - new
+        due[k] = new
+    return period, cuts
+
+
+# Gear slots in the order of a CombatantInfo snapshot's gear array.
+SLOT_NAMES = (
+    "Head",
+    "Neck",
+    "Shoulder",
+    "Shirt",
+    "Chest",
+    "Waist",
+    "Legs",
+    "Feet",
+    "Wrist",
+    "Hands",
+    "Ring 1",
+    "Ring 2",
+    "Trinket 1",
+    "Trinket 2",
+    "Back",
+    "Main hand",
+    "Off hand",
+    "Ranged",
+    "Tabard",
+)
+# Slots that should carry a permanent enchant. Forever has neck enchants, and enchants
+# for held-in-off-hand items too, so any off-hand counts. Not head or shoulders: those
+# need raid reputation. Legs take an arcanum or an armor kit.
+ENCHANT_SLOTS = ("Neck", "Chest", "Legs", "Feet", "Wrist", "Hands", "Back", "Main hand", "Off hand")
+# Slots that should never be empty: the off-hand is empty with a two-hander.
+FILLED_SLOTS = tuple(s for s in SLOT_NAMES if s not in ("Shirt", "Off hand", "Tabard"))
+
+
+def gear_audit(gear: Sequence[Mapping[str, Any]]) -> tuple[list[str], list[str]]:
+    """(slots with an item and no permanent enchant, empty slots) from one snapshot."""
+    by_slot = dict(zip(SLOT_NAMES, gear, strict=False))
+    empty = [s for s in FILLED_SLOTS if not by_slot.get(s, {}).get("id")]
+    missing = [
+        s
+        for s in ENCHANT_SLOTS
+        if by_slot.get(s, {}).get("id") and not by_slot[s].get("permanentEnchant")
+    ]
+    return missing, empty
+
+
+# A dispel and the debuff's removal are logged at the same moment; allow for jitter.
+DISPEL_MATCH_MS = 100
+
+
+def debuff_windows(
+    debuffs: Iterable[Event],
+    dispels: Iterable[Event],
+    ticks: Iterable[Event],
+    fights: Mapping[int, Fight],
+) -> list[dict[str, Any]]:
+    """Each application of a debuff on a player during a boss pull: ability, target,
+    start, end, whether a dispel removed it, and the damage ticks it did meanwhile.
+
+    One still up when the pull ends closes there, not dispelled. A removal with no
+    application before it (applied before the pull) is skipped.
+    """
+    dispelled_at: defaultdict[tuple[int, int], list[int]] = defaultdict(list)
+    for e in dispels:
+        if e.get("type") == "dispel" and not e.get("isBuff"):
+            dispelled_at[e.get("targetID", -1), e.get("extraAbilityGameID", -1)].append(
+                e["timestamp"]
+            )
+    tick_at: defaultdict[tuple[int, int], list[int]] = defaultdict(list)
+    for e in ticks:
+        if e.get("tick"):
+            tick_at[e.get("targetID", -1), e["abilityGameID"]].append(e["timestamp"])
+    for times in tick_at.values():
+        times.sort()
+
+    def window(key: tuple, start: int, end: int, removed: bool) -> dict[str, Any]:
+        _, target, _, ability = key
+        dispelled = removed and any(
+            abs(t - end) <= DISPEL_MATCH_MS for t in dispelled_at.get((target, ability), [])
+        )
+        times = tick_at.get((target, ability), [])
+        n_ticks = bisect_right(times, end) - bisect_right(times, start)
+        return {
+            "ability": ability,
+            "target": target,
+            "start": start,
+            "end": end,
+            "dispelled": dispelled,
+            "ticks": n_ticks,
+        }
+
+    out = []
+    # Keyed per pull too: a debuff still up when the boss dies is removed after the
+    # pull, outside these events, and must not run on into the next pull.
+    open_: dict[tuple[int, int, int, int], int] = {}
+    for e in sorted(debuffs, key=lambda e: e["timestamp"]):
+        fight = fights.get(e.get("fight", -1))
+        if not fight:
+            continue
+        key = (
+            fight["id"],
+            e.get("targetID", -1),
+            e.get("targetInstance", 0),
+            e["abilityGameID"],
+        )
+        if e["type"] == "applydebuff" and key not in open_:
+            open_[key] = e["timestamp"]
+        elif e["type"] == "removedebuff" and key in open_:
+            out.append(window(key, open_.pop(key), e["timestamp"], removed=True))
+    for key, start in open_.items():
+        out.append(window(key, start, fights[key[0]]["endTime"], removed=False))
+    return out
+
+
+def cast_outcomes(casts: Iterable[Event], interrupts: Iterable[Event]) -> dict[int, Counter[str]]:
+    """Per enemy spell: casts "started", "completed" and "interrupted".
+
+    A begincast starts a cast and its cast event completes it; a cast with no begincast
+    (instant, or a channel starting) is started and completed at once. A channel is
+    interrupted after its cast event, so an interrupt right after one takes the
+    completion back. Started minus the other two were stopped some other way: a stun,
+    the caster dying or moving.
+    """
+    out: defaultdict[int, Counter[str]] = defaultdict(Counter)
+    last: dict[tuple[int, int, int], str] = {}
+    events = [(e["timestamp"], 0, e) for e in casts] + [(e["timestamp"], 1, e) for e in interrupts]
+    for _, is_kick, e in sorted(events, key=lambda x: (x[0], x[1])):
+        if is_kick:
+            if e.get("type") != "interrupt":
+                continue
+            spell = e.get("extraAbilityGameID", -1)
+            key = (e.get("targetID", -1), e.get("targetInstance", 0), spell)
+            out[spell]["interrupted"] += 1
+            if last.pop(key, None) == "cast":
+                out[spell]["completed"] -= 1
+            continue
+        spell = e["abilityGameID"]
+        key = (e.get("sourceID", -1), e.get("sourceInstance", 0), spell)
+        if e["type"] == "begincast":
+            out[spell]["started"] += 1
+            last[key] = "begin"
+        elif e["type"] == "cast":
+            if last.get(key) != "begin":
+                out[spell]["started"] += 1
+            out[spell]["completed"] += 1
+            last[key] = "cast"
+    return dict(out)

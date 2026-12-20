@@ -6,6 +6,8 @@ from pathlib import Path
 import pytest
 
 FIXTURES = Path(__file__).parent / "fixtures"
+# hitTypes of a missed, dodged or parried hit.
+AVOIDED = {0, 7, 8}
 
 
 @pytest.fixture
@@ -50,6 +52,29 @@ class FakeClient:
             return r["players"]
         if "abilityID:" in query:
             return r["bands"]
+        if aliased := re.findall(
+            r"(\w\d+): events\(startTime:(\d+), endTime:(\d+), dataType:(\w+), "
+            r"hostilityType:\w+, limit:(\d+)",
+            query,
+        ):
+            # Pull starts: one window of events per alias, the first `limit` of them.
+            return {
+                "reportData": {
+                    "report": {
+                        alias: {
+                            "data": sorted(
+                                (
+                                    e
+                                    for e in r["events"].get(data_type, [])
+                                    if int(start) <= e["timestamp"] <= int(end)
+                                ),
+                                key=lambda e: e["timestamp"],
+                            )[: int(limit)]
+                        }
+                        for alias, start, end, data_type, limit in aliased
+                    }
+                }
+            }
         if "events(" in query:
             data = r["events"].get(v["d"], [])
             # Honour `ability.id in (...)` the way the API does.
@@ -58,6 +83,8 @@ class FakeClient:
                 data = [e for e in data if e.get("abilityGameID") in ids]
             if m := re.search(r'type = "(\w+)"', v.get("x") or ""):
                 data = [e for e in data if e.get("type") == m.group(1)]
+                # Like the API: `type = "damage"` drops missed, dodged and parried hits.
+                data = [e for e in data if e.get("hitType") not in AVOIDED]
             return {"reportData": {"report": {"events": {"data": data, "nextPageTimestamp": None}}}}
         if "table(" in query:
             return {"Buffs": r["buffs"], "Deaths": r["deaths"]}[v["d"]]
