@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 from baseline_analytics.errors import CubeError
 from baseline_analytics.operations import CubeAnalytics
+from baseline_analytics.queries import fold_accents
 
 from schemas.game import EntityKind, QueryClarify, QueryEntity, QueryResponse
 
@@ -144,7 +145,10 @@ _STANDINGS = re.compile(
     r")\b",
     re.IGNORECASE,
 )
-_BEST_RECORD = re.compile(r"\b(best|worst)\s+record\b", re.IGNORECASE)
+_BEST_RECORD = re.compile(
+    r"\b(?:(?:best|worst)\s+record|(?:most|fewest)\s+(?:wins|losses))\b", re.IGNORECASE
+)
+_WORST_RECORD = re.compile(r"\b(?:worst\s+record|most\s+losses|fewest\s+wins)\b", re.IGNORECASE)
 # "Who leads the league in scoring" and "who is leading the MVP race" are player
 # questions that the standings words above would otherwise answer with a team.
 _PLAYER_LEADER = re.compile(
@@ -179,11 +183,22 @@ _GAME_LOG = re.compile(
     r"|\bhow\s+did\b[^?.]*\bplay\b",
     re.IGNORECASE,
 )
+# A team's latest result. No family holds one, and without this the record
+# family answered "Did the Warriors win last night?" with the season record.
+_TEAM_LAST_GAME = re.compile(
+    r"\b(?:last\s+(?:night|game)|latest\s+game|most\s+recent\s+game|yesterday)\b"
+    r"|\bdid\b[^?.]*\b(?:win|lose|lost)\b",
+    re.IGNORECASE,
+)
+_PLAYER_CONDITION = re.compile(r"\b(?:with|without|when|while)\b", re.IGNORECASE)
+# "last 10", "last 5 games" in a team record question.
+_LAST_N_RECORD = re.compile(r"\blast\s+(\d{1,2}|three|five|ten)(?:\s+games)?\b", re.IGNORECASE)
 _LAST_N = re.compile(r"\blast\s+(\d{1,2}|three|five|ten)\s+games\b", re.IGNORECASE)
 _NUMBER_WORDS = {"three": 3, "five": 5, "ten": 10}
 _MAX_LAST_N = 10
 _SCHEDULE = re.compile(
     r"\b(?:next\s+game|play(?:s|ing)?\s+next|next\s+opponent|upcoming\s+games?|schedule)\b"
+    r"|\bnext\b[^?.]*\bgame\b"
     r"|\bwhen\s+(?:do|does|is|are)\b[^?.]*\bplay",
     re.IGNORECASE,
 )
@@ -210,6 +225,8 @@ _LEADER_WORDS = re.compile(
 )
 _WORST = re.compile(r"\b(?:worst|lowest|fewest|least|slowest|bottom)\b", re.IGNORECASE)
 _TEAM_WORD = re.compile(r"\bteams?\b", re.IGNORECASE)
+# "Top 3-point shooters" is about players even though 3-point % is a team stat.
+_PLAYER_NOUN = re.compile(r"\b(?:shooters?|players?|guys?)\b", re.IGNORECASE)
 _LEADER_NOUNS = {"ppg": "scoring", "rpg": "rebounding", "apg": "assists"}
 # Most specific first: "points allowed" before "points", "net rating" before "offense".
 _TEAM_STAT_PATTERNS = (
@@ -254,6 +271,8 @@ _TEAM_SPLITS = (
 # Checked before standings and records, which "win" and "leads" would also match.
 _STREAK = re.compile(r"\b(?:win(?:ning)?\s+streaks?|streaks?|hottest\s+teams?)\b", re.IGNORECASE)
 _WIN_STREAK_VALUE = re.compile(r"^\s*W\s*(\d+)\s*$", re.IGNORECASE)
+_LOSS_STREAK_VALUE = re.compile(r"^\s*L\s*(\d+)\s*$", re.IGNORECASE)
+_LOSING = re.compile(r"\b(?:losing|loss(?:es)?|skids?)\b", re.IGNORECASE)
 _SALARY = re.compile(
     r"\b(salary|payroll|contract|how much does|how much is|how much do)\b",
     re.IGNORECASE,
@@ -301,6 +320,13 @@ _CONFERENCE = re.compile(
 )
 # "2025-26" or "2025-2026"; both normalize to the warehouse's "2025-26".
 _SEASON = re.compile(r"\b(\d{4})-(\d{2}|\d{4})\b")
+# Questions about other seasons. Only the current one is loaded (decision 0001),
+# so these are told so rather than answered with this season's numbers.
+_OTHER_SEASON = re.compile(
+    r"\b(?:last|previous|prior)\s+(?:year|season)s?\b|\ball[\s-]*time\b|\bin\s+history\b"
+    r"|\bever\b",
+    re.IGNORECASE,
+)
 _SINCE_SEASON = re.compile(r"\bsince\s+(\d{4})-(\d{2}|\d{4})\b", re.IGNORECASE)
 _IN_CITY = re.compile(
     r"\b(?:in|at)\s+([A-Za-z][A-Za-z .'-]{1,40}?)"
@@ -309,6 +335,88 @@ _IN_CITY = re.compile(
 )
 _PLAYER_NAME = re.compile(
     r"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)\b",
+)
+# Shortcuts for players asked about by one name. Single-word ones give way to a
+# different full name typed around them ("Seth Curry", "Luka Garza").
+_PLAYER_ALIASES = (
+    ("kawhi leonard", "Kawhi Leonard"),
+    ("kawhi", "Kawhi Leonard"),
+    ("lebron james", "LeBron James"),
+    ("lebron", "LeBron James"),
+    ("stephen curry", "Stephen Curry"),
+    ("steph curry", "Stephen Curry"),
+    ("curry", "Stephen Curry"),
+    ("giannis antetokounmpo", "Giannis Antetokounmpo"),
+    ("giannis", "Giannis Antetokounmpo"),
+    ("luka doncic", "Luka Doncic"),
+    ("luka", "Luka Doncic"),
+    ("nikola jokic", "Nikola Jokic"),
+    ("jokic", "Nikola Jokic"),
+    ("jayson tatum", "Jayson Tatum"),
+    ("tatum", "Jayson Tatum"),
+    ("kevin durant", "Kevin Durant"),
+    ("durant", "Kevin Durant"),
+)
+_PLAYER_ALIAS_NEEDLES = frozenset(needle for needle, _ in _PLAYER_ALIASES)
+# Capitalised places that are never a name: "Golden State" and "Los Angeles"
+# survive the single-word alias check, since neither word is a team alone.
+_MULTI_WORD_PLACES = re.compile(
+    r"\b(?:"
+    + "|".join(
+        sorted(
+            {*(alias for alias in TEAM_ALIASES if " " in alias), "los angeles"},
+            key=len,
+            reverse=True,
+        )
+    )
+    + r")\b",
+    re.IGNORECASE,
+)
+# Capitalised words that are never part of a player's name.
+_NOT_NAME_WORDS = frozenset(
+    {
+        "conference",
+        "eastern",
+        "western",
+        "east",
+        "west",
+        "league",
+        "nba",
+        "season",
+        "regular",
+        "playoffs",
+        "playoff",
+        "finals",
+        "cup",
+        "christmas",
+        "mvp",
+        "stats",
+        "salary",
+        "contract",
+        "record",
+        "standings",
+        "roster",
+        "schedule",
+        "injured",
+        "injury",
+        "hurt",
+        "healthy",
+        "playing",
+        "tonight",
+        "today",
+        "points",
+        "rebounds",
+        "assists",
+        "ppg",
+        "rpg",
+        "apg",
+        "vs",
+        "versus",
+        "or",
+        "and",
+        "averages",
+        "average",
+    }
 )
 # Sentence-initial capitals that _PLAYER_NAME would glue onto a name
 # ("Did Anthony Edwards" -> "Anthony Edwards").
@@ -342,6 +450,39 @@ _AT_HOME = re.compile(r"\b(?:at\s+home|home\s+(?:games?|record))\b", re.IGNORECA
 _ON_ROAD = re.compile(
     r"\b(?:on\s+the\s+road|road\s+(?:games?|record)|away(?:\s+games?)?)\b",
     re.IGNORECASE,
+)
+# Team aliases that are also places. "Warriors in Chicago" is the arena-city
+# record; only a nickname ("at the Lakers") makes the place a team.
+_PLACE_ALIASES = frozenset(
+    {
+        "atlanta",
+        "boston",
+        "brooklyn",
+        "charlotte",
+        "chicago",
+        "cleveland",
+        "dallas",
+        "denver",
+        "detroit",
+        "houston",
+        "indiana",
+        "memphis",
+        "miami",
+        "milwaukee",
+        "minnesota",
+        "new orleans",
+        "new york",
+        "oklahoma city",
+        "orlando",
+        "philadelphia",
+        "phoenix",
+        "portland",
+        "sacramento",
+        "san antonio",
+        "toronto",
+        "utah",
+        "washington",
+    }
 )
 # What _IN_CITY captures from "at home" / "on the road"; not cities.
 _NOT_CITIES = frozenset({"home", "road", "the road"})
@@ -428,13 +569,29 @@ _PLAYER_AVERAGE = re.compile(
     r"\b(averag(?:e|es|ed|ing)|stats|numbers|stat\s+line|ppg|rpg|apg|per\s+game)\b",
     re.IGNORECASE,
 )
+# Player stats outside PPG / RPG / APG. Without this check "Curry 3 pointers per
+# game" was answered with his PPG, and "better at blocking" with scoring.
+_UNSUPPORTED_PLAYER_STAT = re.compile(
+    r"\b(?:threes|(?:three|3)[\s-]*point(?:ers?|s)?|3pm|3pt|steal(?:s|ing)?|block(?:s|ing|ed)?|"
+    r"turnovers?|minutes|field[\s-]*goals?|fg%?|free[\s-]*throws?|shooting|percentage|"
+    r"plus[\s-]*minus|double[\s-]*doubles?|triple[\s-]*doubles?)\b",
+    re.IGNORECASE,
+)
 # Season averages and league leaders: the three per-game stats the season-stats cube holds.
 _SEASON_STAT_PATTERNS = (
-    (re.compile(r"\b(?:ppg|points?|scor(?:es|ing|ers?))\b", re.IGNORECASE), "ppg"),
+    # "3-point" / "three-point" are not points.
+    (
+        re.compile(
+            r"\b(?:ppg|(?<!3-)(?<!3 )(?<!three-)(?<!three )points?|scor(?:es|ing|ers?))\b",
+            re.IGNORECASE,
+        ),
+        "ppg",
+    ),
     (re.compile(r"\b(?:rpg|rebound(?:s|ing|ers?)?)\b", re.IGNORECASE), "rpg"),
     (re.compile(r"\b(?:apg|assists?)\b", re.IGNORECASE), "apg"),
 )
 _SEASON_STAT_LABELS = {"ppg": "PPG", "rpg": "RPG", "apg": "APG"}
+_UNSUPPORTED_STAT_ANSWER = "Player averages are points, rebounds and assists per game."
 _INJURY_ASK_KEYS = ("player_name", "team_abbreviation", "description", "update_date")
 _SCHEDULE_ASK_KEYS = ("game_date", "opponent", "location", "national_tv")
 _SLATE_ASK_KEYS = ("away_team", "home_team", "status", "national_tv")
@@ -574,6 +731,36 @@ def _win_streak(value: object) -> int:
     return int(match.group(1)) if match else 0
 
 
+def _loss_streak(value: object) -> int:
+    """Length of an "L3" streak; 0 for a winning streak or none yet."""
+    match = _LOSS_STREAK_VALUE.match(str(value or ""))
+    return int(match.group(1)) if match else 0
+
+
+def _asks_last_10(text: str) -> bool:
+    match = _LAST_N_RECORD.search(text)
+    return bool(match and match.group(1).lower() in {"10", "ten"})
+
+
+def _same_first_name(typed: str, stored: str) -> bool:
+    if len(typed) == 1 or len(stored) == 1:
+        return typed[0] == stored[0]
+    return typed.startswith(stored) or stored.startswith(typed)
+
+
+def _name_parts(name: str) -> list[str]:
+    """A name's words for matching, without a generational suffix."""
+    parts = _name_key(name).split()
+    while len(parts) > 2 and parts[-1] in {"jr", "sr", "ii", "iii", "iv"}:
+        parts.pop()
+    return parts
+
+
+def _name_key(name: str) -> str:
+    """Accents, case and periods folded: "Luka Dončić" and "luka doncic" match."""
+    return " ".join(fold_accents(name).replace(".", "").casefold().split())
+
+
 def _season_label(match: re.Match[str] | None) -> str | None:
     if match is None:
         return None
@@ -613,6 +800,8 @@ class NaturalLanguageQueryService:
                 return "game_log"
             if _PLAYING_TODAY.search(text):
                 return "injuries"
+        if teams and not names and _TEAM_LAST_GAME.search(text):
+            return "refuse"
         if _TRENDING.search(text):
             return "trends"
         if _SCHEDULE.search(text) or (_TODAY.search(text) and (teams or _SLATE.search(text))):
@@ -620,15 +809,37 @@ class NaturalLanguageQueryService:
         ranking = self._ranking_family(text, teams, names)
         if ranking:
             return ranking
+        # Standings hold the last 10; any other "last N" record has no answer.
+        if (
+            teams
+            and _LAST_N_RECORD.search(text)
+            and not _asks_last_10(text)
+            and (_STANDINGS.search(text) or _WIN_PCT.search(text))
+        ):
+            return "refuse"
         if _STANDINGS.search(text) or _BEST_RECORD.search(text):
             return "refuse" if _PLAYER_LEADER.search(text) else "standings"
         if _SALARY.search(text):
             return "salary"
+        if teams and _WIN_PCT.search(text):
+            # "Warriors record without Curry": no family splits a record by who played.
+            condition = _PLAYER_CONDITION.search(text)
+            if condition and self._extract_player_names(text[condition.end() :]):
+                return "refuse"
+            if _asks_last_10(text):
+                return "standings"
+        # "Warriors record at Lakers": the place named is a team, so the
+        # question is the head-to-head there, not a city called "Lakers".
+        if len(teams) >= 2 and self._venue_team(text):
+            return "team_h2h"
         if _COMPARE.search(text) or _AGAINST.search(text):
             # "Lakers vs Celtics" is a team head-to-head; only send it to the
             # player compare handler when no two teams are named, or it tries to
             # resolve "Portland Trailblazer" as a player and fails.
-            if len(self._extract_team_abbrs(text)) >= 2:
+            if len(teams) >= 2:
+                # "Lakers net rating vs Celtics" compares a stat, not a record.
+                if _COMPARE.search(text) and self._team_stat(text):
+                    return "team_stats"
                 return "team_h2h"
             if _COMPARE.search(text):
                 return "compare"
@@ -656,11 +867,23 @@ class NaturalLanguageQueryService:
             return None
         player_stat = self._leader_stat(text)
         team_stat = self._team_stat(text)
+        if not player_stat and _PLAYER_NOUN.search(text) and not _TEAM_WORD.search(text):
+            return "leaders"
         if team_stat and not teams and (_TEAM_WORD.search(text) or not player_stat):
             return "team_rank"
         if player_stat or _PLAYER_LEADER.search(text):
             return "leaders"
         return None
+
+    def _venue_team(self, text: str) -> str | None:
+        """The team an "at <place>" / "in <place>" names, when the place is a team."""
+        match = _IN_CITY.search(text)
+        if match is None:
+            return None
+        place = re.sub(r"^the\s+", "", match.group(1).strip().lower())
+        if place in _PLACE_ALIASES:
+            return None
+        return self._extract_team_abbr(place)
 
     def _leader_stat(self, text: str) -> str | None:
         return next((key for pattern, key in _SEASON_STAT_PATTERNS if pattern.search(text)), None)
@@ -702,6 +925,9 @@ class NaturalLanguageQueryService:
         return self._extract_season(text) or header_season
 
     def _answer_family(self, text: str, header_season: str | None = None) -> QueryResponse:
+        other_season = self._other_season_answer(text, header_season)
+        if other_season:
+            return other_season
         family = self.classify(text)
         if family == "b2b":
             return self._answer_back_to_backs(text, header_season)
@@ -716,6 +942,8 @@ class NaturalLanguageQueryService:
         if family == "trends":
             return self._answer_trends(text)
         if family == "team_stats":
+            if len(self._extract_team_abbrs(text)) > 1:
+                return self._answer_team_stats_pair(text)
             return self._answer_team_stats(text)
         if family == "team_rank":
             return self._answer_team_rank(text)
@@ -747,6 +975,23 @@ class NaturalLanguageQueryService:
             sql=None,
         )
 
+    def _other_season_answer(self, text: str, header_season: str | None) -> QueryResponse | None:
+        """The answer for a question about a season that isn't loaded, else None.
+        "Curry PPG in 2019-20" was answered with this season's PPG, and "since
+        2015-16" counted only this season's games while saying otherwise."""
+        named = {_season_label(match) for match in _SEASON.finditer(text)}
+        if not named and not _OTHER_SEASON.search(text):
+            return None
+        loaded = header_season or self.cube.latest_season()
+        if named and named == {loaded}:
+            return None
+        which = f"the {loaded} season" if loaded else "the current season"
+        return QueryResponse(
+            answer=f"Only {which} is loaded, so I can't answer about other seasons.",
+            data=[],
+            sql=None,
+        )
+
     def _named_player(self, text: str) -> tuple[dict[str, Any] | None, QueryResponse | None]:
         """The first player named, or the answer to give when there isn't one."""
         names = self._extract_player_names(text)
@@ -764,6 +1009,10 @@ class NaturalLanguageQueryService:
         abbr = self._extract_team_abbr(text)
         if abbr is None:
             return None, None
+        return self._team_by_abbr(abbr)
+
+    def _team_by_abbr(self, abbr: str) -> tuple[dict[str, Any] | None, QueryResponse | None]:
+        """The team an abbreviation names, or the answer to give when it isn't found."""
         team = self.cube.find_team(abbr)
         if team is None:
             return None, QueryResponse(
@@ -838,23 +1087,41 @@ class NaturalLanguageQueryService:
         abbr = team["abbreviation"]
         full_name = str(team["team_name"])
         name = _short_team_name(full_name)
+        # "When do the Lakers play the Celtics next?" is the next meeting, not
+        # the Lakers' next game against anyone.
+        teams = self._extract_team_abbrs(text)
+        opponent = teams[1] if len(teams) > 1 else None
+        opponent_team, missing = self._team_by_abbr(opponent) if opponent else (None, None)
+        if missing:
+            return missing
         rows = [
             row
             for row in self.cube.get_games_schedule(
-                season=season, team_abbreviation=abbr, from_date=today.isoformat(), limit=5
+                season=season,
+                team_abbreviation=abbr,
+                opponent_abbreviation=opponent,
+                from_date=today.isoformat(),
+                limit=5,
             )
             if row.get("status") != "Final"
         ]
         games = [_schedule_row(row, abbr) for row in rows]
-        entities = self._entities(("team", full_name), ("topic", "Schedule"))
+        opponent_name = str(opponent_team["team_name"]) if opponent_team else None
+        entities = self._entities(
+            ("team", full_name), ("opponent", opponent_name), ("topic", "Schedule")
+        )
+        sql = f"cube:games_schedule team={abbr} from={today.isoformat()}"
+        if opponent:
+            sql += f" opponent={opponent}"
         follow_ups = self._team_follow_ups(
             name, abbr, [f"Who is injured on the {name}?", f"{name} record"]
         )
         if not games:
+            against = f" against the {_short_team_name(opponent_name)}" if opponent_name else ""
             return QueryResponse(
-                answer=f"The {name} have no games scheduled.",
+                answer=f"The {name} have no games scheduled{against}.",
                 data=[],
-                sql=f"cube:games_schedule team={abbr} from={today.isoformat()}",
+                sql=sql,
                 entities=entities,
                 follow_ups=follow_ups,
             )
@@ -875,7 +1142,7 @@ class NaturalLanguageQueryService:
             answer=answer,
             value=value,
             data=self._ask_rows(games, _SCHEDULE_ASK_KEYS),
-            sql=f"cube:games_schedule team={abbr} from={today.isoformat()}",
+            sql=sql,
             entities=entities,
             follow_ups=follow_ups,
             show_data=len(games) > 1,
@@ -1075,8 +1342,26 @@ class NaturalLanguageQueryService:
             highlight_row=0,
         )
 
-    def _answer_team_stats(self, text: str) -> QueryResponse:
-        team, missing = self._named_team(text)
+    def _answer_team_stats_pair(self, text: str) -> QueryResponse:
+        """ "Lakers net rating vs Celtics": both teams' number, which the
+        head-to-head family used to answer with a win-loss record instead."""
+        answers = [
+            self._answer_team_stats(text, abbr) for abbr in self._extract_team_abbrs(text)[:2]
+        ]
+        if any(not answer.data for answer in answers):
+            return next(answer for answer in answers if not answer.data)
+        return QueryResponse(
+            answer=" ".join(answer.answer for answer in answers),
+            value=answers[0].value,
+            data=[row for answer in answers for row in answer.data],
+            sql="; ".join(str(answer.sql) for answer in answers),
+            entities=[e for answer in answers for e in answer.entities if e.kind == "team"]
+            + self._entities(("topic", "Team stats")),
+            follow_ups=[q for answer in answers for q in answer.follow_ups[:1]],
+        )
+
+    def _answer_team_stats(self, text: str, abbr: str | None = None) -> QueryResponse:
+        team, missing = self._named_team(text) if abbr is None else self._team_by_abbr(abbr)
         if missing or team is None:
             # Routing only sends a question here when a team is named.
             return missing or QueryResponse(answer="Name a team.", data=[], sql=None)
@@ -1149,6 +1434,11 @@ class NaturalLanguageQueryService:
         )
 
     def _answer_team_rank(self, text: str) -> QueryResponse:
+        if self._extract_conference(text):
+            # The ranking is league-wide; naming its #1 for "in the East" would be wrong.
+            return QueryResponse(
+                answer="Team rankings are league-wide, not by conference.", data=[], sql=None
+            )
         # Routing sends a question here only when a team stat matched.
         stat = self._team_stat(text) or "net_rating"
         split, split_label = self._team_split(text)
@@ -1277,6 +1567,8 @@ class NaturalLanguageQueryService:
         )
 
     def _resolve_player(self, name: str) -> dict[str, Any] | None:
+        """The one player a typed name means, or None. Never a guess: "Michael
+        Jordan" once resolved to DeAndre Jordan, the only Jordan surname found."""
         normalized_name = " ".join(name.split())
         queries = [normalized_name]
         name_parts = normalized_name.split()
@@ -1297,70 +1589,103 @@ class NaturalLanguageQueryService:
         if not rows:
             return None
 
-        lowered = normalized_name.lower()
+        wanted = _name_key(normalized_name)
         for row in rows:
-            if str(row["full_name"]).lower() == lowered:
+            if _name_key(str(row["full_name"])) == wanted:
                 return row
 
         if len(name_parts) > 1:
-            last_name = name_parts[-1].rstrip(".").casefold()
-            first_initial = name_parts[0][0].casefold()
-            for row in rows:
-                full_name_parts = str(row["full_name"]).replace(".", "").split()
-                if (
-                    len(full_name_parts) > 1
-                    and full_name_parts[-1].casefold() == last_name
-                    and full_name_parts[0][:1].casefold() == first_initial
-                ):
-                    return row
-
-            last_name_matches = [
+            first, last = wanted.split()[0], wanted.split()[-1]
+            # Same surname and a first name that could be the same: an initial
+            # ("K. Leonard") or a short form ("Steph"). "Seth" is not "Stephen".
+            same_player = [
                 row
                 for row in rows
-                if str(row["full_name"]).split()[-1].rstrip(".").casefold() == last_name
+                if (parts := _name_parts(str(row["full_name"])))
+                and len(parts) > 1
+                and parts[-1] == last
+                and _same_first_name(first, parts[0])
             ]
-            if len(last_name_matches) == 1:
-                return last_name_matches[0]
+            if len(same_player) == 1:
+                return same_player[0]
 
-        for row in rows:
-            if lowered in str(row["full_name"]).lower():
-                return row
-        return rows[0]
+        # "Jabari Smith" in "Jabari Smith Jr.", or one word only one player has.
+        containing = [row for row in rows if wanted in _name_key(str(row["full_name"]))]
+        return containing[0] if len(containing) == 1 else None
 
     def _extract_player_names(self, question: str) -> list[str]:
-        aliases = [
-            ("kawhi leonard", "Kawhi Leonard"),
-            ("kawhi", "Kawhi Leonard"),
-            ("lebron james", "LeBron James"),
-            ("lebron", "LeBron James"),
-            ("stephen curry", "Stephen Curry"),
-            ("steph curry", "Stephen Curry"),
-            ("curry", "Stephen Curry"),
-            ("giannis antetokounmpo", "Giannis Antetokounmpo"),
-            ("giannis", "Giannis Antetokounmpo"),
-            ("luka doncic", "Luka Doncic"),
-            ("luka", "Luka Doncic"),
-            ("nikola jokic", "Nikola Jokic"),
-            ("jokic", "Nikola Jokic"),
-            ("jayson tatum", "Jayson Tatum"),
-            ("tatum", "Jayson Tatum"),
-            ("kevin durant", "Kevin Durant"),
-            ("durant", "Kevin Durant"),
-        ]
-        found: list[str] = []
+        """Players named, in the order asked. A shortcut ("Curry") gives way to
+        a different full name typed around it ("Seth Curry"), and names without
+        a shortcut are kept alongside ones with it."""
         lowered = question.lower()
-        for needle, canonical in aliases:
-            if re.search(rf"\b{needle}\b", lowered) and canonical not in found:
-                found.append(canonical)
-        if found:
-            return found
+        shortcuts: list[tuple[int, int, str, str]] = []
+        for needle, canonical in _PLAYER_ALIASES:
+            match = re.search(rf"\b{needle}\b", lowered)
+            if match and not any(start <= match.start() < end for start, end, _, _ in shortcuts):
+                shortcuts.append((match.start(), match.end(), needle, canonical))
+
+        found: list[tuple[int, str]] = []
+        overridden: set[int] = set()
+        for start, end, typed in self._typed_names(question):
+            inside = [s for s in shortcuts if start <= s[0] and s[1] <= end]
+            if not inside:
+                found.append((start, typed))
+                continue
+            words = typed.lower().split()
+            for shortcut in inside:
+                _, _, needle, canonical = shortcut
+                full = canonical.lower().split()
+                if (
+                    len(words) > 1
+                    and " ".join(words) not in _PLAYER_ALIAS_NEEDLES
+                    and (
+                        (needle == full[0] and words[0] == needle)
+                        or (needle == full[-1] and words[-1] == needle)
+                    )
+                ):
+                    overridden.add(shortcut[0])
+                    found.append((start, typed))
+                    break
+        for start, _, _, canonical in shortcuts:
+            if start not in overridden:
+                found.append((start, canonical))
+
         names: list[str] = []
+        for _, name in sorted(found):
+            if name not in names:
+                names.append(name)
+        return names
+
+    def _typed_names(self, question: str) -> list[tuple[int, int, str]]:
+        """Capitalised runs that read as a name, with their span. Leading
+        question words, team names and words like "Conference" are not part of
+        one, so "Who leads the Western Conference" names nobody."""
+        places = [(m.start(), m.end()) for m in _MULTI_WORD_PLACES.finditer(question)]
+        names: list[tuple[int, int, str]] = []
         for match in _PLAYER_NAME.finditer(question):
-            words = match.group(1).split()
-            while words and words[0].lower() in _NAME_LEADING_WORDS:
+            words = [
+                (word.start() + match.start(1), word.end() + match.start(1), word.group())
+                for word in re.finditer(r"\S+", match.group(1))
+            ]
+            while words and words[0][2].lower() in _NAME_LEADING_WORDS:
                 words.pop(0)
-            if words:
-                names.append(" ".join(words))
+            if not words:
+                continue
+            stripped_to_one = len(words) == 1
+            run: list[tuple[int, int, str]] = []
+            for word in [*words, None]:
+                if word is not None and not (
+                    word[2].lower() in _NOT_NAME_WORDS
+                    or word[2].lower() in TEAM_ALIASES
+                    or any(start <= word[0] < end for start, end in places)
+                ):
+                    run.append(word)
+                    continue
+                # One word is a name only when a question word was all that
+                # preceded it ("Did Embiid ..."), as before.
+                if len(run) > 1 or (run and stripped_to_one):
+                    names.append((run[0][0], run[-1][1], " ".join(w[2] for w in run)))
+                run = []
         return names
 
     def _extract_team_abbrs(self, question: str) -> list[str]:
@@ -1421,6 +1746,9 @@ class NaturalLanguageQueryService:
             return f"${millions:.0f}M" if millions.is_integer() else f"${millions:.1f}M"
         return f"${amount:,}"
 
+    def _usd_or_none(self, amount: Any) -> str | None:
+        return None if amount is None else self._format_usd_compact(int(amount))
+
     def _entities(self, *items: tuple[EntityKind, str | None]) -> list[QueryEntity]:
         return [QueryEntity(kind=kind, label=label) for kind, label in items if label]
 
@@ -1428,7 +1756,7 @@ class NaturalLanguageQueryService:
         """Fill each "{}" template with the shortest form of the name that reads
         back as the same player: "Curry" and "LeBron" do, "Edwards" alone does not,
         and "K. Leonard" is not read as a name at all (no follow-ups then). A
-        "Seth Curry" would be read as Stephen, so it never shortens to "Curry"."""
+        "Seth Curry" keeps his full name, since "Curry" alone is Stephen."""
         words = name.split()
         for candidate in (words[-1], words[0], name) if words else ():
             if self._extract_player_names(candidate)[:1] == [name]:
@@ -1569,6 +1897,10 @@ class NaturalLanguageQueryService:
                 data=[],
                 sql=None,
             )
+        # The stats the question names; none named ("Curry stats") means all three.
+        stats = [key for pattern, key in _SEASON_STAT_PATTERNS if pattern.search(question)]
+        if not stats and _UNSUPPORTED_PLAYER_STAT.search(question):
+            return QueryResponse(answer=_UNSUPPORTED_STAT_ANSWER, data=[], sql=None)
         rows = self.cube.get_player_season_stats(player["player_id"])
         if not rows:
             return QueryResponse(
@@ -1576,8 +1908,6 @@ class NaturalLanguageQueryService:
                 data=[],
                 sql=None,
             )
-        # The stats the question names; none named ("Curry stats") means all three.
-        stats = [key for pattern, key in _SEASON_STAT_PATTERNS if pattern.search(question)]
         stats = stats or list(_SEASON_STAT_LABELS)
         latest = rows[-1]
         name = player["full_name"]
@@ -1632,6 +1962,8 @@ class NaturalLanguageQueryService:
             resolved.append(player)
         ids = [p["player_id"] for p in resolved]
         selected = self._compare_stats(question)
+        if not selected and _UNSUPPORTED_PLAYER_STAT.search(question):
+            return QueryResponse(answer=_UNSUPPORTED_STAT_ANSWER, data=[], sql=None)
         compare_keys = ("full_name", *selected) if selected else _COMPARE_ASK_KEYS
         # The stat the answer leads with: the first one named, else scoring for
         # "better", else games played.
@@ -1865,24 +2197,34 @@ class NaturalLanguageQueryService:
                 sql=None,
             )
         season = self._resolve_season(question, header_season)
+        # "at the Lakers" is the subject's road games against them; "at home"
+        # and "on the road" filter the same way.
+        venue = self._venue_team(question)
+        location = None
+        if _AT_HOME.search(question) or venue == subject:
+            location = "home"
+        elif _ON_ROAD.search(question) or venue == opponent:
+            location = "away"
         record = self.cube.get_team_record(
             subject,
             opponent_abbreviation=opponent,
+            location=location,
             season=season,
         )
+        where = {"home": " at home", "away": " on the road"}.get(location or "", "")
         season_label = f" in {season}" if season else ""
         team_name = str(record.get("team_name") or team.get("team_name") or subject)
         opponent_name = str(other.get("team_name") or opponent)
         name, opponent_short = _short_team_name(team_name), _short_team_name(opponent_name)
         value = None
         if (record.get("games") or 0) == 0:
-            answer = f"The {name} haven't played the {opponent_short} yet{season_label}."
+            answer = f"The {name} haven't played the {opponent_short}{where} yet{season_label}."
         else:
             value = f"{record['wins']}-{record['losses']}"
             answer = (
                 f"The {name} are {value} "
                 f"({_win_pct_label(record.get('win_pct'))}) against the "
-                f"{opponent_short}{season_label}."
+                f"{opponent_short}{where}{season_label}."
             )
         payload = self._ask_row(
             {
@@ -1900,10 +2242,14 @@ class NaturalLanguageQueryService:
             answer=answer,
             value=value,
             data=[payload],
-            sql=f"cube:team_games record team={subject} opponent={opponent} season={season!r}",
+            sql=(
+                f"cube:team_games record team={subject} opponent={opponent} "
+                f"location={location!r} season={season!r}"
+            ),
             entities=self._entities(
                 ("team", team_name),
                 ("opponent", opponent_name),
+                ("location", {"home": "Home games", "away": "Road games"}.get(location or "")),
                 ("topic", "Head-to-head"),
             ),
             follow_ups=self._team_follow_ups(name, subject, [f"{name} record"])
@@ -1981,7 +2327,10 @@ class NaturalLanguageQueryService:
         season = self._resolve_season(question, header_season)
         lowered = question.lower()
         wants_gb = "games back" in lowered or "games behind" in lowered
-        abbr = self._extract_team_abbr(question) if wants_gb else None
+        last_10 = _asks_last_10(question)
+        # A named team is that team's row ("Lakers standings" once answered with
+        # the league leader); "best record" ranks teams even when one is named.
+        abbr = None if _BEST_RECORD.search(question) else self._extract_team_abbr(question)
 
         if abbr:
             team = self.cube.find_team(abbr)
@@ -2002,19 +2351,33 @@ class NaturalLanguageQueryService:
             gb_label = "0" if gb in (0, 0.0, None) else str(gb)
             full_name = str(row.get("team_name") or team["team_name"])
             name = _short_team_name(full_name)
-            value = f"{gb_label} games back"
-            answer = (
-                f"The {name} are {value} "
-                f"(#{row.get('conference_rank')} {row.get('conference')}, "
-                f"{row.get('wins')}-{row.get('losses')})."
-            )
+            record = f"{row.get('wins')}-{row.get('losses')}"
+            if last_10:
+                value = str(row.get("last_10") or "")
+                answer = (
+                    f"The {name} are {value} in their last 10 ({record} overall)."
+                    if value
+                    else f"The {name} don't have a last-10 record yet."
+                )
+                topic = "Last 10"
+            elif wants_gb:
+                value = f"{gb_label} games back"
+                answer = (
+                    f"The {name} are {value} "
+                    f"(#{row.get('conference_rank')} {row.get('conference')}, {record})."
+                )
+                topic = "Games back"
+            else:
+                value = f"#{row.get('conference_rank')} in the {row.get('conference')}"
+                answer = f"The {name} are {value} ({record}), {gb_label} games back."
+                topic = "Standings"
             row_conference = row.get("conference")
             return QueryResponse(
                 answer=answer,
                 value=value,
                 data=[self._ask_row(row, _STANDINGS_ASK_KEYS)],
                 sql=f"cube:standings team_id={team['team_id']} season={season!r}",
-                entities=self._entities(("team", full_name), ("topic", "Games back")),
+                entities=self._entities(("team", full_name), ("topic", topic)),
                 follow_ups=self._team_follow_ups(name, abbr, [f"{name} record"])
                 + ([f"Who leads the {row_conference}?"] if row_conference else []),
                 show_data=False,
@@ -2028,7 +2391,7 @@ class NaturalLanguageQueryService:
                 sql=None,
             )
         best_worst = _BEST_RECORD.search(question)
-        worst = bool(best_worst and best_worst.group(1).lower() == "worst")
+        worst = bool(_WORST_RECORD.search(question))
         if conference and not best_worst:
             leader = min(
                 rows,
@@ -2112,20 +2475,25 @@ class NaturalLanguageQueryService:
             )
 
         rows = self.cube.list_standings(season=season)
+        # "Longest losing streak" used to be answered with the longest win streak.
+        losing = bool(_LOSING.search(question))
+        run_length = _loss_streak if losing else _win_streak
+        kind = "losing streak" if losing else "win streak"
+        topic = kind.capitalize()
         ranked = sorted(
-            (row for row in rows if _win_streak(row.get("streak"))),
-            key=lambda row: (-_win_streak(row.get("streak")), str(row.get("team_name") or "")),
+            (row for row in rows if run_length(row.get("streak"))),
+            key=lambda row: (-run_length(row.get("streak")), str(row.get("team_name") or "")),
         )
         if not ranked:
             return QueryResponse(
-                answer="No team is on a win streak yet.",
+                answer=f"No team is on a {kind} yet.",
                 data=[],
                 sql="cube:standings streak",
-                entities=self._entities(("topic", "Win streak")),
+                entities=self._entities(("topic", topic)),
                 follow_ups=["Who leads the West?"],
             )
-        longest = _win_streak(ranked[0].get("streak"))
-        leaders = [row for row in ranked if _win_streak(row.get("streak")) == longest]
+        longest = run_length(ranked[0].get("streak"))
+        leaders = [row for row in ranked if run_length(row.get("streak")) == longest]
         leader_names = [str(row.get("team_name") or row.get("abbreviation")) for row in leaders]
         short_names = [_short_team_name(name) for name in leader_names]
         named = (
@@ -2134,7 +2502,7 @@ class NaturalLanguageQueryService:
             else ", ".join(short_names[:-1]) + f" and {short_names[-1]}"
         )
         verb = "have" if len(leaders) == 1 else "share"
-        answer = f"The {named} {verb} the longest win streak: {longest} straight."
+        answer = f"The {named} {verb} the longest {kind}: {longest} straight."
         follow_ups: list[str] = []
         for row, name in zip(leaders[:2], short_names, strict=False):
             follow_ups += self._team_follow_ups(
@@ -2145,10 +2513,8 @@ class NaturalLanguageQueryService:
             value=f"{longest} straight",
             # The leaders plus the next few, so "longest" can be checked against the rest.
             data=self._ask_rows(ranked[:5], _STREAK_ASK_KEYS),
-            sql="cube:standings streak ordered by win streak",
-            entities=self._entities(
-                *(("team", name) for name in leader_names), ("topic", "Win streak")
-            ),
+            sql=f"cube:standings streak ordered by {kind}",
+            entities=self._entities(*(("team", name) for name in leader_names), ("topic", topic)),
             follow_ups=follow_ups + ["Who leads the West?"],
         )
 
@@ -2160,6 +2526,8 @@ class NaturalLanguageQueryService:
                 data=[],
                 sql=None,
             )
+        if len(names) > 1:
+            return self._answer_salaries(names[:4], question)
         listed = self._resolve_player(names[0])
         if listed is None:
             return QueryResponse(
@@ -2207,8 +2575,46 @@ class NaturalLanguageQueryService:
             show_data=False,
         )
 
+    def _answer_salaries(self, names: list[str], question: str) -> QueryResponse:
+        """Two or more players' salaries side by side, in the order asked; the
+        single-player answer used to drop every name but one."""
+        contract_season = self._extract_season(question)
+        players: list[dict[str, Any]] = []
+        for name in names:
+            listed = self._resolve_player(name)
+            player = (
+                self.cube.get_player_contract(listed["player_id"], contract_season)
+                if listed
+                else None
+            )
+            if player is None:
+                return QueryResponse(
+                    answer=f"No player found matching '{name}'.", data=[], sql=None
+                )
+            players.append({**player, "full_name": player.get("full_name") or name})
+        amounts = [self._usd_or_none(p.get("current_season_salary")) for p in players]
+        figures = [
+            f"{p['full_name']} earns {amount or 'an unknown amount'}"
+            for p, amount in zip(players, amounts, strict=True)
+        ]
+        return QueryResponse(
+            answer="; ".join(figures) + ".",
+            value=amounts[0],
+            data=self._ask_rows(players, _SALARY_ASK_KEYS),
+            sql="cube:players current_season_salary player_ids="
+            + ",".join(str(p.get("player_id")) for p in players),
+            entities=self._entities(
+                *(("player", str(p["full_name"])) for p in players), ("topic", "Salary")
+            ),
+            follow_ups=self._player_follow_ups(str(players[0]["full_name"]), ["{} PPG by season"]),
+            show_data=False,
+        )
+
     def _answer_payroll(self, question: str) -> QueryResponse:
-        abbr = self._extract_team_abbr(question)
+        abbrs = self._extract_team_abbrs(question)
+        if len(abbrs) > 1:
+            return self._answer_payrolls(abbrs[:4], question)
+        abbr = abbrs[0] if abbrs else None
         if abbr is None:
             return self._missing_team(
                 question, "Could not identify a team for the payroll question."
@@ -2251,6 +2657,44 @@ class NaturalLanguageQueryService:
             sql=f"cube:teams current_season_payroll team_id={team['team_id']}",
             entities=entities,
             follow_ups=follow_ups,
+            show_data=False,
+        )
+
+    def _answer_payrolls(self, abbrs: list[str], question: str) -> QueryResponse:
+        """Two or more teams' payrolls side by side, in the order asked."""
+        contract_season = self._extract_season(question)
+        teams: list[dict[str, Any]] = []
+        for abbr in abbrs:
+            team = self.cube.get_team_payroll(abbr, contract_season)
+            if team is None:
+                return QueryResponse(
+                    answer=f"No team found for abbreviation '{abbr}'.", data=[], sql=None
+                )
+            teams.append(team)
+        amounts = [self._usd_or_none(t.get("current_season_payroll")) for t in teams]
+        figures = [
+            f"the {_possessive(_short_team_name(str(t['team_name'])))} payroll is "
+            f"{amount or 'unknown'}"
+            for t, amount in zip(teams, amounts, strict=True)
+        ]
+        answer = "; ".join(figures) + "."
+        return QueryResponse(
+            answer=answer[0].upper() + answer[1:],
+            value=amounts[0],
+            data=self._ask_rows(teams, _PAYROLL_ASK_KEYS),
+            sql="cube:teams current_season_payroll teams=" + ",".join(abbrs),
+            entities=self._entities(
+                *(("team", str(t["team_name"])) for t in teams), ("topic", "Payroll")
+            ),
+            follow_ups=[
+                follow_up
+                for abbr, t in zip(abbrs, teams[:2], strict=False)
+                for follow_up in self._team_follow_ups(
+                    _short_team_name(str(t["team_name"])),
+                    abbr,
+                    [f"{_short_team_name(str(t['team_name']))} record"],
+                )
+            ],
             show_data=False,
         )
 

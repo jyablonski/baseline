@@ -168,6 +168,9 @@ class FakeCubeAnalytics:
             "comeback_games": comebacks,
         }
 
+    def latest_season(self) -> str | None:
+        return "2024-25"
+
     def list_standings(
         self, season: str | None = None, conference: str | None = None
     ) -> list[dict]:
@@ -713,11 +716,11 @@ def test_record_with_no_games_says_so_once() -> None:
             }
 
     service = NaturalLanguageQueryService(EmptyRecord())
-    question = "What is the Warriors' win percentage in Chicago since 2010-11?"
+    question = "What is the Warriors' win percentage in Chicago?"
     response = service.answer(question)
     # Said once, with no table of zeros: it used to read "0-0 (n/a) ... across 0
     # games. No matching games yet."
-    assert response.answer == "The Warriors haven't played a game in Chicago since 2010-11."
+    assert response.answer == "The Warriors haven't played a game in Chicago yet."
     assert response.data == []
     assert response.show_data is False
     assert ("team", "Golden State Warriors") in [
@@ -1025,9 +1028,10 @@ def test_long_form_seasons_normalize() -> None:
     engine = NaturalLanguageQueryService(_AllTeamsCube())
     assert engine._extract_season("Lakers record in 2025-2026") == "2025-26"
     assert engine._extract_season("Lakers record in 2025-26") == "2025-26"
-    response = engine.answer("Warriors record in Chicago since 2015-2016")
+    # The loaded season, written long: other seasons are refused before this.
+    response = engine.answer("Warriors record in Chicago since 2024-2025")
     assert response.sql is not None
-    assert "since_season='2015-16'" in response.sql
+    assert "since_season='2024-25'" in response.sql
     assert "season=None" in response.sql
 
 
@@ -1378,8 +1382,8 @@ def test_player_follow_ups_use_the_shortest_name_that_reads_back() -> None:
     ]
     # Neither part of a name the engine does not know reads back on its own.
     assert engine._player_follow_ups("Anthony Edwards", ["{} salary"]) == ["Anthony Edwards salary"]
-    # "Seth Curry" reads back as Stephen, so there is no safe follow-up.
-    assert engine._player_follow_ups("Seth Curry", ["{} salary"]) == []
+    # "Curry" alone is Stephen, but the full "Seth Curry" reads back as Seth.
+    assert engine._player_follow_ups("Seth Curry", ["{} salary"]) == ["Seth Curry salary"]
 
 
 @pytest.mark.unit
@@ -1711,3 +1715,338 @@ def test_ordinals() -> None:
         "101st",
         "111th",
     ]
+
+
+# Questions that once reached a family and got a confident answer to something
+# else. The answer eval checks the same misroutes against a real Cube; this list
+# is the cheap guard, so add to both when a misroute turns up.
+WRONG_ANSWER_ROUTES = [
+    # Was the season record.
+    ("Did the Warriors win last night?", "refuse"),
+    ("Did the Lakers lose yesterday?", "refuse"),
+    ("Warriors last game", "refuse"),
+    # Was the longest win streak.
+    ("Who has the longest losing streak?", "streak"),
+    # Was a record question with no team found.
+    ("Which team has the most wins?", "standings"),
+    ("Which team has the fewest losses?", "standings"),
+    # Was a record in a city called "Lakers".
+    ("Warriors record at Lakers", "team_h2h"),
+    ("Warriors record at the Lakers?", "team_h2h"),
+    # Was the head-to-head record.
+    ("When is the next Lakers vs Celtics game?", "schedule"),
+    # A city that is also a team alias stays a city.
+    ("Warriors record in Chicago", "arena_city"),
+    ("Lakers vs Celtics in Boston", "team_h2h"),
+    # Last 10 is a team-stats split, not a last-game question.
+    ("Warriors stats last 10", "team_stats"),
+]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("question", "family"), WRONG_ANSWER_ROUTES)
+def test_wrong_answer_routes(question: str, family: str) -> None:
+    engine = NaturalLanguageQueryService(_AllTeamsCube())
+    assert engine.classify(question) == family
+
+
+@pytest.mark.unit
+def test_losing_streak_ranks_losing_runs() -> None:
+    response = NaturalLanguageQueryService(FakeCubeAnalytics()).answer(
+        "Who has the longest losing streak?"
+    )
+    assert response.answer == "The Lakers have the longest losing streak: 2 straight."
+    assert [(e.kind, e.label) for e in response.entities][-1] == ("topic", "Losing streak")
+
+
+@pytest.mark.unit
+def test_no_losing_streaks_says_so() -> None:
+    class AllWinning(FakeCubeAnalytics):
+        def list_standings(self, season=None, conference=None):
+            return [{**row, "streak": "W1"} for row in super().list_standings(season, conference)]
+
+    response = NaturalLanguageQueryService(AllWinning()).answer("Longest losing streak")
+    assert response.answer == "No team is on a losing streak yet."
+
+
+@pytest.mark.unit
+def test_player_names_keep_the_order_asked() -> None:
+    """The alias list has LeBron before Curry; the question decides the order."""
+    engine = NaturalLanguageQueryService(FakeCubeAnalytics())
+    assert engine._extract_player_names("Curry compared to LeBron") == [
+        "Stephen Curry",
+        "LeBron James",
+    ]
+    assert engine._extract_player_names("LeBron compared to Curry") == [
+        "LeBron James",
+        "Stephen Curry",
+    ]
+
+
+@pytest.mark.unit
+def test_two_players_salaries_answer_both(service: NaturalLanguageQueryService) -> None:
+    response = service.answer("How much is Curry paid compared to Kawhi?")
+    assert response.answer == "Stephen Curry earns $55.8M; Kawhi Leonard earns an unknown amount."
+    assert response.value == "$55.8M"
+    assert [e.label for e in response.entities] == ["Stephen Curry", "Kawhi Leonard", "Salary"]
+
+
+@pytest.mark.unit
+def test_two_teams_payrolls_answer_both(service: NaturalLanguageQueryService) -> None:
+    response = service.answer("Lakers payroll vs Thunder payroll")
+    assert response.answer == "The Lakers' payroll is $190M; the Thunder's payroll is unknown."
+    assert response.follow_ups == ["Lakers record", "Thunder record"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Curry 3 pointers per game",
+        "How many steals does Curry average?",
+        "Is LeBron better than Curry at blocking?",
+        "Who has more minutes per game, LeBron or Curry?",
+    ],
+)
+def test_unsupported_player_stats_say_what_is_held(
+    service: NaturalLanguageQueryService, question: str
+) -> None:
+    response = service.answer(question)
+    assert response.answer == "Player averages are points, rebounds and assists per game."
+    assert response.data == []
+
+
+@pytest.mark.unit
+def test_head_to_head_at_a_team_is_their_building() -> None:
+    cube = _AllTeamsCube()
+    calls: list[dict] = []
+    record = cube.get_team_record
+
+    def spy(team_abbreviation: str, **kwargs):
+        calls.append({"team": team_abbreviation, **kwargs})
+        return record(team_abbreviation, **kwargs)
+
+    cube.get_team_record = spy  # type: ignore[method-assign]
+    engine = NaturalLanguageQueryService(cube)
+
+    away = engine.answer("Warriors record at the Lakers")
+    assert away.answer == "The Warriors are 3-1 (.750) against the Lakers on the road."
+    assert calls[-1]["location"] == "away"
+    assert calls[-1]["opponent_abbreviation"] == "LAL"
+    engine.answer("Warriors vs Lakers at home")
+    assert calls[-1]["location"] == "home"
+    engine.answer("Warriors vs Lakers")
+    assert calls[-1]["location"] is None
+
+
+@pytest.mark.unit
+def test_schedule_with_two_teams_filters_the_opponent() -> None:
+    cube = _AllTeamsCube()
+    seen: dict = {}
+
+    def schedule(**kwargs):
+        seen.update(kwargs)
+        return []
+
+    cube.get_games_schedule = schedule  # type: ignore[method-assign]
+    response = NaturalLanguageQueryService(cube).answer("When do the Lakers play the Celtics next?")
+    assert seen["team_abbreviation"] == "LAL"
+    assert seen["opponent_abbreviation"] == "BOS"
+    assert response.answer == "The Lakers have no games scheduled against the Celtics."
+
+
+class _NamesCube(_AllTeamsCube):
+    """Search results shaped like production's: a contains match over names
+    with accents folded, so surnames and first names collide as they do there."""
+
+    POOL = (
+        "Jordan Clarkson",
+        "Jordan Poole",
+        "DeAndre Jordan",
+        "Haywood Highsmith",
+        "Tolu Smith",
+        "Jalen Smith",
+        "Jabari Smith Jr.",
+        "Seth Curry",
+        "Stephen Curry",
+        "Luka Dončić",
+        "Luka Garza",
+        "Jaylen Brown",
+        "Jayson Tatum",
+        "Joel Embiid",
+        "K. Leonard",
+    )
+
+    def search_players(self, name: str) -> list[dict[str, Any]]:
+        import unicodedata
+
+        def fold(value: str) -> str:
+            decomposed = unicodedata.normalize("NFKD", value)
+            return "".join(c for c in decomposed if not unicodedata.combining(c)).lower()
+
+        return [
+            {"player_id": f"id-{full}", "full_name": full}
+            for full in self.POOL
+            if fold(name) in fold(full)
+        ][:10]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        # Not in the warehouse: never a namesake.
+        ("Michael Jordan stats", [None]),
+        ("John Smith salary", [None]),
+        ("Is Will Smith injured?", [None]),
+        # A typed full name beats the one-word shortcut inside it.
+        ("Seth Curry stats", ["Seth Curry"]),
+        ("Luka Garza stats", ["Luka Garza"]),
+        ("Luka stats", ["Luka Dončić"]),
+        ("Steph Curry stats", ["Stephen Curry"]),
+        ("Curry Injured?", ["Stephen Curry"]),
+        # Typed names are kept alongside shortcuts.
+        ("Jaylen Brown vs Jayson Tatum", ["Jaylen Brown", "Jayson Tatum"]),
+        # Suffixes, initials and a lone surname after a question word.
+        ("Jabari Smith stats", ["Jabari Smith Jr."]),
+        ("Kawhi Leonard stats", ["K. Leonard"]),
+        ("Did Embiid play last night?", ["Joel Embiid"]),
+        # Not a name at all.
+        ("Who leads the Western Conference in scoring?", []),
+        ("Golden State record without Curry", ["Stephen Curry"]),
+        ("Lakers record when playing in Los Angeles", []),
+    ],
+)
+def test_player_names_resolve_to_the_player_meant(question: str, expected: list) -> None:
+    engine = NaturalLanguageQueryService(_NamesCube())
+    resolved = [
+        (engine._resolve_player(name) or {}).get("full_name")
+        for name in engine._extract_player_names(question)
+    ]
+    assert resolved == expected
+
+
+@pytest.mark.unit
+def test_an_unknown_name_says_so() -> None:
+    response = NaturalLanguageQueryService(_NamesCube()).answer("Michael Jordan stats")
+    assert response.answer == "No player found matching 'Michael Jordan'."
+    assert response.data == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Curry PPG in 2019-20",
+        "Warriors record since 2015-16",
+        "Who won MVP last year?",
+        "Lakers standings last season",
+        "Best record ever",
+        "Most points all-time",
+    ],
+)
+def test_other_seasons_are_told_only_one_is_loaded(
+    service: NaturalLanguageQueryService, question: str
+) -> None:
+    response = service.answer(question)
+    assert response.answer == (
+        "Only the 2024-25 season is loaded, so I can't answer about other seasons."
+    )
+    assert response.data == []
+
+
+@pytest.mark.unit
+def test_the_loaded_season_named_still_answers(service: NaturalLanguageQueryService) -> None:
+    assert service.answer("Curry PPG in 2024-25").data
+    # The request's season is the loaded one when sent.
+    assert service.answer("Curry PPG in 2019-20", season="2019-20").data
+
+
+@pytest.mark.unit
+def test_no_standings_season_still_refuses_other_seasons() -> None:
+    class Empty(FakeCubeAnalytics):
+        def latest_season(self) -> str | None:
+            return None
+
+    response = NaturalLanguageQueryService(Empty()).answer("Who won MVP last year?")
+    assert response.answer.startswith("Only the current season is loaded")
+
+
+QUALIFIER_ROUTES = [
+    ("Who has the best net rating in the East?", "team_rank"),
+    ("Top 3-point shooters", "leaders"),
+    ("Which team shoots the best from three?", "team_rank"),
+    ("Lakers standings", "standings"),
+    ("Warriors last 10 record", "standings"),
+    ("Warriors record last 5 games", "refuse"),
+    ("Warriors record without Curry", "refuse"),
+    ("Warriors record when Curry plays", "refuse"),
+    ("Lakers standings over the last 5 games", "refuse"),
+    ("Warriors record when playing in Los Angeles", "arena_city"),
+    ("Warriors record in Los Angeles", "arena_city"),
+    ("Lakers net rating vs Celtics", "team_stats"),
+    ("Lakers vs Celtics", "team_h2h"),
+]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("question", "family"), QUALIFIER_ROUTES)
+def test_qualifiers_are_not_dropped(question: str, family: str) -> None:
+    assert NaturalLanguageQueryService(_AllTeamsCube()).classify(question) == family
+
+
+@pytest.mark.unit
+def test_qualifier_answers() -> None:
+    engine = NaturalLanguageQueryService(_AllTeamsCube())
+    assert (
+        engine.answer("Who has the best net rating in the East?").answer
+        == "Team rankings are league-wide, not by conference."
+    )
+    assert engine.answer("Top 3-point shooters").answer == (
+        "League leaders are by points, rebounds or assists per game."
+    )
+    assert engine.answer("Curry 3-point stats").answer == (
+        "Player averages are points, rebounds and assists per game."
+    )
+    standing = engine.answer("Lakers standings")
+    assert standing.answer == "The Lakers are #6 in the West (40-20), 10.0 games back."
+    assert standing.value == "#6 in the West"
+    pair = engine.answer("Lakers net rating vs Celtics")
+    assert [e.label for e in pair.entities] == [
+        "Los Angeles Lakers",
+        "Boston Celtics",
+        "Team stats",
+    ]
+    assert len(pair.data) == 2
+
+
+@pytest.mark.unit
+def test_last_10_record_reads_standings() -> None:
+    class WithLast10(_AllTeamsCube):
+        def get_team_standing(self, team_id: str, season: str | None = None) -> dict | None:
+            row = next(r for r in self.list_standings() if r["team_id"] == team_id)
+            return {**row, "last_10": "7-3"}
+
+    response = NaturalLanguageQueryService(WithLast10()).answer("Lakers last 10 record")
+    assert response.answer == "The Lakers are 7-3 in their last 10 (40-20 overall)."
+    assert response.value == "7-3"
+
+    class NoLast10(_AllTeamsCube):
+        def get_team_standing(self, team_id: str, season: str | None = None) -> dict | None:
+            row = next(r for r in self.list_standings() if r["team_id"] == team_id)
+            return {**row, "last_10": None}
+
+    response = NaturalLanguageQueryService(NoLast10()).answer("Lakers last 10 record")
+    assert response.answer == "The Lakers don't have a last-10 record yet."
+
+
+@pytest.mark.unit
+def test_team_stat_pair_reports_a_missing_team_stat() -> None:
+    class OneMissing(_AllTeamsCube):
+        def get_team_stats(self, team_abbreviation: str, split: str = "season") -> dict | None:
+            if team_abbreviation == "BOS":
+                return None
+            return super().get_team_stats(team_abbreviation, split)
+
+    response = NaturalLanguageQueryService(OneMissing()).answer("Lakers net rating vs Celtics")
+    assert response.answer == "No stats for the Celtics yet."

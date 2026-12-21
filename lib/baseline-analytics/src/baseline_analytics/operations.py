@@ -700,6 +700,10 @@ class CubeAnalytics:
     def _resolve_standings_season(self, season: str | None) -> str | None:
         if season is not None:
             return season
+        return self.latest_season()
+
+    def latest_season(self) -> str | None:
+        """The newest season with standings: the one season production loads."""
         latest = self.client.load(standings_seasons_query())
         return latest[0].get("season") if latest else None
 
