@@ -600,13 +600,219 @@ CASES = [
     ),
 ]
 
-# Outside the nine families: the capability message, never an error or rows.
+# Wrong-answer guards: questions that once reached a family and got a confident
+# answer to something else. Each names the answer it used to get. Add one here
+# whenever a misroute turns up.
+WRONG_ANSWER_CASES = [
+    # Was the longest *win* streak (GSW W5). Only LAC is on a losing run (L1).
+    Case(
+        "Who has the longest losing streak?",
+        "streak",
+        "1 straight",
+        (LAC, ("topic", "Losing streak")),
+        row={"abbreviation": "LAC", "streak": "L1"},
+        contains=("longest losing streak",),
+    ),
+    # Was the record family failing to find a team. Most wins is the best
+    # record (GSW 50-32), most losses the worst (CHI 45-37).
+    Case(
+        "Which team has the most wins?",
+        "standings",
+        "The Warriors",
+        (("topic", "Standings"),),
+        row={"abbreviation": "GSW", "wins": 50, "losses": 32},
+        highlight_row=0,
+        contains=("best record in the league",),
+    ),
+    Case(
+        "Which team has the most losses?",
+        "standings",
+        "The Bulls",
+        (("topic", "Standings"),),
+        row={"abbreviation": "CHI"},
+        highlight_row=2,
+        contains=("worst record in the league",),
+    ),
+    # Was GSW's record in a city called "Clippers". At LAC is the Oct 25 game
+    # at Crypto.com, lost 115-118; at home is Oct 22, won 120-110.
+    Case(
+        "Warriors record at the Clippers",
+        "team_h2h",
+        "0-1",
+        (
+            GSW,
+            ("opponent", "LA Clippers"),
+            ("location", "Road games"),
+            ("topic", "Head-to-head"),
+        ),
+        row={"games": 1, "wins": 0},
+        contains=("against the Clippers on the road",),
+    ),
+    Case(
+        "Warriors vs Clippers at home",
+        "team_h2h",
+        "1-0",
+        (
+            GSW,
+            ("opponent", "LA Clippers"),
+            ("location", "Home games"),
+            ("topic", "Head-to-head"),
+        ),
+        row={"games": 1, "wins": 1},
+    ),
+    # A city that is also a team alias is still the arena-city record: GSW
+    # never played in Chicago.
+    Case(
+        "Warriors record in Chicago",
+        "arena_city",
+        None,
+        (GSW, ("city", "Chicago"), ("topic", "Record")),
+    ),
+    # Was only LeBron's (or the second-named player's) salary.
+    Case(
+        "How much is Curry paid compared to Kawhi?",
+        "salary",
+        "$50M",
+        (CURRY, KAWHI, ("topic", "Salary")),
+        contains=("Stephen Curry earns $50M; Kawhi Leonard earns $45M",),
+    ),
+    # Was only the first team's payroll. The seed has no LAC payroll.
+    Case(
+        "Warriors payroll vs Clippers payroll",
+        "salary",
+        "$51M",
+        (GSW, LAC, ("topic", "Payroll")),
+        contains=("Warriors' payroll is $51M", "Clippers' payroll is unknown"),
+    ),
+    # Was answered with PPG / scoring: the season-stats cube has no threes or blocks.
+    Case(
+        "Curry 3 pointers per game",
+        "season_stats",
+        None,
+        contains=("points, rebounds and assists per game",),
+        empty=True,
+    ),
+    Case(
+        "Is Curry better than Kawhi at blocking?",
+        "compare",
+        None,
+        contains=("points, rebounds and assists per game",),
+        empty=True,
+    ),
+]
+
+ONLY_THIS_SEASON = "Only the 2024-25 season is loaded, so I can't answer about other seasons."
+UNSUPPORTED_STAT = "points, rebounds and assists per game"
+
+WRONG_ANSWER_CASES += [
+    # Names the warehouse doesn't hold. "Seth Curry" was Stephen (same surname
+    # and first initial); now only a short form or an initial can match.
+    Case(
+        "Seth Curry stats",
+        "season_stats",
+        None,
+        contains=("No player found matching 'Seth Curry'",),
+        empty=True,
+    ),
+    Case(
+        "Kawhi Smith salary",
+        "salary",
+        None,
+        contains=("No player found matching 'Kawhi Smith'",),
+        empty=True,
+    ),
+    # Was answered with this season's numbers.
+    Case(
+        "Curry PPG in 2019-20",
+        "season_stats",
+        None,
+        contains=(ONLY_THIS_SEASON,),
+        empty=True,
+    ),
+    Case(
+        "Warriors record since 2015-16",
+        "arena_city",
+        None,
+        contains=(ONLY_THIS_SEASON,),
+        empty=True,
+    ),
+    # With no request season, the loaded season comes from Cube's standings.
+    Case(
+        "Who won MVP last year?",
+        "mvp",
+        None,
+        contains=(ONLY_THIS_SEASON,),
+        empty=True,
+        season=None,
+    ),
+    # Was the league's best record.
+    Case(
+        "Clippers standings",
+        "standings",
+        "#2 in the West",
+        (LAC, ("topic", "Standings")),
+        row={"abbreviation": "LAC", "conference_rank": 2},
+        contains=("(48-33), 1.5 games back",),
+    ),
+    # Was the season record; standings hold the last 10 (GSW 8-2).
+    Case(
+        "Warriors last 10 record",
+        "standings",
+        "8-2",
+        (GSW, ("topic", "Last 10")),
+        contains=("8-2 in their last 10 (50-32 overall)",),
+    ),
+    # Was the league's #1, whatever its conference.
+    Case(
+        "Which team has the best defense in the East?",
+        "team_rank",
+        None,
+        contains=("league-wide, not by conference",),
+        empty=True,
+    ),
+    # Was scoring leaders: "3-point" read as points.
+    Case(
+        "Top 3-point shooters",
+        "leaders",
+        None,
+        contains=("points, rebounds or assists per game",),
+        empty=True,
+    ),
+    Case(
+        "Curry 3-point stats",
+        "season_stats",
+        None,
+        contains=(UNSUPPORTED_STAT,),
+        empty=True,
+    ),
+    # Was the head-to-head record. GSW +16.2 (1st of 2), LAC -16.2 (2nd of 2).
+    Case(
+        "Warriors net rating vs Clippers",
+        "team_stats",
+        "+16.2",
+        (GSW, LAC, ("topic", "Team stats")),
+        contains=("Warriors' net rating is +16.2, 1st of 2", "Clippers' net rating is"),
+    ),
+]
+
+# Outside the families: the capability message, never an error or rows.
 REFUSED = [
     "What is the meaning of life?",
     # Lowercase "was" is not the Wizards.
     "What was the score last night?",
     # This used to get a confident wrong answer: the Warriors' record.
     "Who wins tonight, Warriors or Clippers?",
+    # These used to get the Warriors' season record. No family holds a team's
+    # latest result.
+    "Did the Warriors win last night?",
+    "Did the Clippers lose yesterday?",
+    "Warriors last game",
+    # Were the plain season record.
+    "Warriors record without Curry",
+    "Clippers record when Kawhi plays",
+    "Warriors record last 5 games",
+    # Took the last-10 answer for any "last N".
+    "Clippers standings over the last 5 games",
 ]
 
 
@@ -623,7 +829,7 @@ def service(cube: CubeAnalytics, db_today: date) -> NaturalLanguageQueryService:
     return NaturalLanguageQueryService(cube, today=lambda: db_today)
 
 
-@pytest.mark.parametrize("case", CASES, ids=str)
+@pytest.mark.parametrize("case", CASES + WRONG_ANSWER_CASES, ids=str)
 def test_ask_answers(service: NaturalLanguageQueryService, case: Case) -> None:
     assert service.classify(case.question) == case.family
 
@@ -683,6 +889,15 @@ def test_next_game_is_the_first_one_not_played(
 
     away = service.answer("Clippers next game", season=SEASON)
     assert away.answer == f"The Clippers play at the Warriors on {_short(first)} (ESPN, ABC)."
+
+    # A second team is the next meeting between them, not the next game. Was
+    # the head-to-head record when phrased "next ... vs ... game".
+    meeting = service.answer("When is the next Warriors vs Clippers game?", season=SEASON)
+    assert service.classify("When is the next Warriors vs Clippers game?") == "schedule"
+    assert meeting.answer == home.answer
+    assert [(e.kind, e.label) for e in meeting.entities][1] == ("opponent", "LA Clippers")
+    no_meeting = service.answer("When do the Warriors play the Bulls next?", season=SEASON)
+    assert no_meeting.answer == "The Warriors have no games scheduled against the Bulls."
 
     not_today = service.answer("Are the Warriors playing tonight?", season=SEASON)
     assert not_today.answer.startswith("The Warriors don't play today. Next, they host")
