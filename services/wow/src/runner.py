@@ -110,6 +110,23 @@ def completeness(r: dict[str, Any], manifest: dict[str, dict[str, Any]]) -> tupl
     )
 
 
+def last_pull_end(r: dict[str, Any]) -> int:
+    """When the report's last boss pull ended, in epoch ms. Fight times are relative to
+    the report's start; without them, the log's last activity stands in."""
+    ends = [f["endTime"] for f in boss_fights(r.get("fights") or []) if f.get("endTime")]
+    return r["startTime"] + max(ends) if ends else r["endTime"]
+
+
+def last_activity(group: list[dict[str, Any]], manifest: dict[str, dict[str, Any]]) -> int:
+    """What the settle window counts from. A raid not on the site yet counts from its
+    last boss pull, so a logger left running afterwards doesn't delay it. One already
+    built waits for the whole log to go quiet, or every tick would rebuild it while
+    that logger runs."""
+    if any(r["code"] in manifest for r in group):
+        return max(r["endTime"] for r in group)
+    return max(last_pull_end(r) for r in group)
+
+
 def built_off_list(
     group: list[dict[str, Any]], manifest: dict[str, dict[str, Any]], listed: set[str]
 ) -> str | None:
@@ -156,8 +173,8 @@ def select_reports(
             skipped["duplicate"] += len(group)
             drop += [(r["code"], kept) for r in group if r["code"] in manifest]
             continue
-        if any(now_ms - r["endTime"] < settle_minutes * 60_000 for r in group):
-            # Probably still being uploaded live; another upload may yet be the best.
+        if now_ms - last_activity(group, manifest) < settle_minutes * 60_000:
+            # Probably still raiding or uploading; another upload may yet be the best.
             skipped["settling"] += len(group)
             continue
         best = max(group, key=lambda r: completeness(r, manifest))

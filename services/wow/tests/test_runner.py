@@ -71,6 +71,29 @@ class TestSelectReports:
         listing = [listed("DONE", 10 * HOUR), listed("LIVE", self.NOW - 1, start=10 * HOUR - 1)]
         assert self.select(listing) == ([], {"settling": 2})
 
+    def test_logger_left_running_does_not_delay_a_new_raid(self):
+        # Both uploads' last pull ended an hour ago; one kept logging until just now.
+        start = self.NOW - 3 * HOUR
+        fights = [pull(True, start=HOUR, length=HOUR)]
+        done = listed("DONE", self.NOW - HOUR, start=start, fights=fights)
+        left_on = listed("LEFT_ON", self.NOW - 1, start=start, fights=fights)
+        assert self.select([done, left_on]) == ([("LEFT_ON", True)], {"duplicate": 1})
+
+    def test_recent_boss_pull_still_settles(self):
+        start = self.NOW - 3 * HOUR
+        fights = [pull(True), pull(False, start=HOUR, length=HOUR + 1)]
+        listing = [listed("LIVE", self.NOW - 1, start=start, fights=fights)]
+        assert self.select(listing) == ([], {"settling": 1})
+
+    def test_rebuild_waits_for_the_whole_log_to_go_quiet(self):
+        # Otherwise a logger left running would rebuild the report on every tick.
+        start = self.NOW - 5 * HOUR
+        manifest = {"A": built(self.NOW - 2 * HOUR)}
+        growing = listed("A", self.NOW - 1, start=start, fights=[pull(True)])
+        assert self.select([growing], manifest) == ([], {"settling": 1})
+        quiet = listed("A", self.NOW - HOUR, start=start, fights=[pull(True)])
+        assert self.select([quiet], manifest)[0] == [("A", False)]
+
     def test_oldest_first(self):
         listing = [listed("NEW", 20 * HOUR), listed("OLD", 10 * HOUR)]
         assert [c for c, _ in self.select(listing)[0]] == ["OLD", "NEW"]
