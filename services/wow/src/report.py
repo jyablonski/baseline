@@ -98,7 +98,7 @@ log = logging.getLogger(__name__)
 
 # Bump when the report's content or layout changes: every report in the manifest is
 # rebuilt on the next run.
-REPORT_VERSION = 12
+REPORT_VERSION = 13
 
 ROLE_ORDER = {"Tank": 0, "Healer": 1, "DPS": 2}
 SECTIONS = {
@@ -291,6 +291,8 @@ class Report:
         self.code = code
         self.tz = tz
         meta = client.gql(REPORT_Q, {"c": code})["reportData"]["report"]
+        # Uploaders can leave the title blank, which would make an invisible link.
+        meta["title"] = (meta["title"] or "").strip() or zone_name(meta) or "Untitled raid"
         self.meta = meta
         fights = boss_fights(meta["fights"])
         if not fights:

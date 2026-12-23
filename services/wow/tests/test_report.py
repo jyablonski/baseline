@@ -32,6 +32,16 @@ def test_dungeon_fights_excluded(report):
     }
 
 
+@pytest.mark.parametrize("blank", ["", "  ", None])
+def test_blank_title_falls_back_to_the_zone(raid, blank):
+    rep = raid["meta"]["reportData"]["report"]
+    raid["listing"]["reportData"]["reports"]["data"][0]["title"] = blank
+    rep["title"] = blank
+    assert Report(FakeClient(raid), "ABC123", TZ).summary()["title"] == "Hyjal Summit"
+    rep["zone"] = None
+    assert Report(FakeClient(raid), "ABC123", TZ).summary()["title"] == "Untitled raid"
+
+
 def test_no_boss_pulls_raises(raid):
     for f in raid["meta"]["reportData"]["report"]["fights"]:
         f["difficulty"] = 10
