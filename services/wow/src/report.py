@@ -9,7 +9,8 @@ Boss pulls only unless a section says otherwise:
   - gear: slots missing an enchant, and empty slots, from each player's last snapshot
   - boss debuffs: Sunder (any and 5 stacks), Expose, Thunder Clap, CoE, Faerie Fire, etc.
     uptime per pull, plus who cast them
-  - totems: share of boss-pull time each shaman's totems were down, from their casts
+  - totems: share of boss-pull time each shaman's totems were down, from their casts, and
+    the enemy spells their Grounding Totems ate (whole log)
   - deaths: killing blow, and whether the player used an HP pot or healthstone first
   - dispels per player, what they removed, and how long each debuff stayed up first
   - interrupts and CC (stuns landed / cast) per player across the whole log, and how
@@ -42,6 +43,7 @@ from analysis import (
     DISPEL_KINDS,
     ELIXIR_GROUPS,
     ENCHANT_SLOTS,
+    GROUNDING,
     MELEE,
     MELEE_CLASSES,
     MELEE_SPECS,
@@ -67,10 +69,12 @@ from analysis import (
     dur,
     elixir_group,
     gear_audit,
+    grounding_drops,
     haste_cuts,
     id_filter,
     incomplete_notes,
     mmss,
+    spell_name,
     totem_intervals,
     zone_bosses,
     zone_name,
@@ -94,7 +98,7 @@ log = logging.getLogger(__name__)
 
 # Bump when the report's content or layout changes: every report in the manifest is
 # rebuilt on the next run.
-REPORT_VERSION = 11
+REPORT_VERSION = 12
 
 ROLE_ORDER = {"Tank": 0, "Healer": 1, "DPS": 2}
 SECTIONS = {
@@ -195,7 +199,7 @@ def fetch_buff_bands(
     events don't, so ask for one table per consumable, batched into a single request.
     """
     auras = fetch_table(client, code, "Buffs", fight_ids)["auras"]
-    classified = {a["guid"]: classify_buff(a["guid"], a["name"]) for a in auras}
+    classified = {a["guid"]: classify_buff(a["guid"], spell_name(a["name"])) for a in auras}
     wanted = {g: c for g, c in classified.items() if c}
     if not wanted:
         return {}
@@ -295,7 +299,9 @@ class Report:
         self.fight_ids = list(self.fights)
 
         md = meta["masterData"]
-        self.abilities: dict[int, str] = {a["gameID"]: a["name"] for a in md["abilities"]}
+        self.abilities: dict[int, str] = {
+            a["gameID"]: spell_name(a["name"]) for a in md["abilities"]
+        }
         actors = {a["id"]: a for a in md["actors"]}
         self.actor_names: dict[int, str] = {a["id"]: a["name"] for a in md["actors"]}
         self.player_ids = {p for f in fights for p in f["friendlyPlayers"]}
@@ -485,14 +491,25 @@ class Report:
         # Each player's gear at their last snapshot of the night.
         self.gear: dict[int, list[dict[str, Any]]] = {}
         latest: dict[int, int] = {}
+        snapped: set[tuple[str, str] | None] = set()
         for e in fetch_events(self.client, self.code, "CombatantInfo", self.fight_ids):
             gear = e.get("gear") or []
+            for a in e.get("auras") or []:
+                snapped.add(classify_buff(a["ability"], spell_name(a.get("name") or "")))
             self.snapshot_fights[e["sourceID"]].add(e.get("fight", -1))
             if gear and e["timestamp"] >= latest.get(e["sourceID"], -1):
                 latest[e["sourceID"]] = e["timestamp"]
                 self.gear[e["sourceID"]] = gear
             if len(gear) > 15 and gear[15].get("temporaryEnchant"):
                 self.weapon_buffed[e["sourceID"]] += 1
+
+        # Elixirs no snapshot lists, though other auras are there. Nothing shows one was up
+        # until it drops, so the Buffs table only has the pulls its owner died on.
+        self.unsnapped: set[str] = (
+            {lab for _, cat, lab in self.bands if cat == "Elixir" and (cat, lab) not in snapped}
+            if snapped
+            else set()
+        )
 
         snapshots = Counter(f for fights in self.snapshot_fights.values() for f in fights)
         self.log_notes = incomplete_notes(
@@ -515,6 +532,27 @@ class Report:
         self.totems = totem_intervals(
             [e for e in totem_casts if e.get("sourceID") in shamans], names, died
         )
+
+        self.grounding: list[dict[str, Any]] = []
+        self.groundable: Counter[int] = Counter()
+        if grounding_ids := {g for g, n in names.items() if n == GROUNDING}:
+            self.grounding = grounding_drops(
+                self.events_for("Summons", grounding_ids),
+                fetch_events(
+                    self.client,
+                    self.code,
+                    "Casts",
+                    hostility="Enemies",
+                    filt=f'target.name = "{GROUNDING}"',
+                    span=span,
+                ),
+            )
+            # Every cast of a spell a totem ate, to show how many got through.
+            eaten = {e["abilityGameID"] for d in self.grounding for e in d["ate"]}
+            self.groundable = Counter(
+                e["abilityGameID"]
+                for e in self.events_for("Casts", eaten, event_type="cast", hostility="Enemies")
+            )
 
         wf_ids = {g for g, n in names.items() if n == WINDFURY}
         # No event_type filter: the API's `type = "damage"` drops parried, dodged and missed
@@ -659,6 +697,21 @@ class Report:
     def labels(self, pid: int, cat: str) -> list[str]:
         return sorted({lab for (p, c, lab) in self.bands if p == pid and c == cat})
 
+    def elixir_td(self, pid: int, labels: set[str]) -> str:
+        """Uptime for one elixir column. An elixir the snapshots leave out has no
+        meaningful uptime, so it shows as "seen"."""
+        measured = labels - self.unsnapped
+        hidden = ", ".join(sorted(labels & self.unsnapped))
+        note = f"{hidden}: seen, but the log's pull snapshots leave it out, so uptime is unknown"
+        if hidden and not measured:
+            return td("seen", sort=0, css="muted", title=note)
+        title = ", ".join(sorted(measured))
+        return pct_td(
+            self.uptime(pid, "Elixir", measured) if measured else 0,
+            expected=False,
+            title=f"{title}. {note}" if hidden else title,
+        )
+
     def section_overview(self) -> str:
         fights = sorted(self.fights.values(), key=lambda f: f["startTime"])
         deaths = Counter(d["fight"]["id"] for d in self.deaths)
@@ -800,7 +853,9 @@ class Report:
             elixirs = self.labels(pid, "Elixir")
             grouped = {g: {lab for lab in elixirs if elixir_group(lab) == g} for g in ELIXIR_GROUPS}
             other_elixirs = ", ".join(
-                f"{lab} {self.uptime(pid, 'Elixir', lab):.0%}"
+                f"{lab} seen"
+                if lab in self.unsnapped
+                else f"{lab} {self.uptime(pid, 'Elixir', lab):.0%}"
                 for lab in elixirs
                 if elixir_group(lab) is None
             )
@@ -815,14 +870,7 @@ class Report:
                 pct_td(self.uptime(pid, "Flask"), title=", ".join(self.labels(pid, "Flask"))),
                 td(esc(", ".join(self.labels(pid, "Flask")) or "—"), css="small"),
                 pct_td(self.uptime(pid, "Mongoose"), expected=wants_agi),
-                *[
-                    pct_td(
-                        self.uptime(pid, "Elixir", labs) if labs else 0,
-                        expected=False,
-                        title=", ".join(sorted(labs)),
-                    )
-                    for labs in grouped.values()
-                ],
+                *[self.elixir_td(pid, labs) for labs in grouped.values()],
                 td(esc(other_elixirs or "—"), css="small"),
                 pct_td(self.uptime(pid, "Food")),
                 pct_td(self.uptime(pid, "Other"), expected=False, title=", ".join(others_buffs)),
@@ -863,10 +911,17 @@ class Report:
         ]
         foot = [td("Raid total"), *[td("") for _ in range(len(headers) - len(CAST_COLUMNS) - 1)]]
         foot += [td(str(totals[k])) for k in CAST_COLUMNS]
+        unsnapped = (
+            f"This log's pull snapshots leave out {esc(', '.join(sorted(self.unsnapped)))}: "
+            '"seen" means the player had it at some point but uptime is unknown, and a player '
+            "without it listed may still have had it. "
+            if self.unsnapped
+            else ""
+        )
         return (
             '<section id="consumables"><h2>Consumables</h2>'
             '<p class="small">Buff uptime is across the boss pulls each player was in, leaving out '
-            "any pull the log has no gear and buff snapshot for (logging started mid-pull). "
+            f"any pull the log has no gear and buff snapshot for (logging started mid-pull). {unsnapped}"
             "Weapon buff = share of pulls starting with an oil, stone, poison or imbue on the "
             "main hand. Windfury procs = extra attacks from a shaman's Windfury Totem on boss pulls; "
             "the log has no Windfury buff to measure uptime, so more procs per minute means more "
@@ -996,7 +1051,70 @@ class Report:
             "confirmed. A pull that started before logging did is left out (n/a), and this does not show "
             "who was in range, or a totem killed by the boss. Hover a cell for each pull.</p>"
             + table(["Shaman", "Role", *[t.removesuffix(" Totem") for t in cols]], rows)
+            + self.grounding_tables()
             + "</section>"
+        )
+
+    def grounding_tables(self) -> str:
+        """Grounding Totems per shaman and per spell eaten; nothing when none were dropped."""
+        if not self.grounding:
+            return ""
+        by_shaman: defaultdict[int, list[dict[str, Any]]] = defaultdict(list)
+        for d in self.grounding:
+            by_shaman[d["pid"]].append(d)
+        rows = []
+        for pid in self.sorted_players(by_shaman):
+            drops = by_shaman[pid]
+            used = sum(bool(d["ate"]) for d in drops)
+            ate = Counter(
+                self.abilities.get(e["abilityGameID"], "?") for d in drops for e in d["ate"]
+            )
+            pulls: defaultdict[int | None, list[int]] = defaultdict(lambda: [0, 0])
+            for d in drops:
+                pull = pulls[d["fight"] if d["fight"] in self.fights else None]
+                pull[0] += 1
+                pull[1] += len(d["ate"])
+            detail = ", ".join(
+                f"{self.fights[f]['name'] if f is not None else 'Trash'}: {n} dropped, {k} eaten"
+                for f, (n, k) in pulls.items()
+            )
+            rows.append(
+                [
+                    self.player_td(pid),
+                    self.role_td(pid),
+                    td(str(len(drops)), sort=len(drops), title=detail),
+                    td(
+                        f"{used} <span class='small'>{used / len(drops):.0%}</span>",
+                        sort=used,
+                    ),
+                    count_td(ate.total()),
+                    td(
+                        esc(", ".join(f"{n} ×{c}" for n, c in ate.most_common()) or "—"),
+                        css="small",
+                    ),
+                ]
+            )
+        eaten = Counter(e["abilityGameID"] for d in self.grounding for e in d["ate"])
+        spells = [
+            [
+                td(esc(self.abilities.get(spell, "?"))),
+                td(str(self.groundable[spell]), sort=self.groundable[spell]),
+                td(str(n), sort=n),
+                count_td(self.groundable[spell] - n),
+            ]
+            for spell, n in eaten.most_common()
+        ]
+        return (
+            "<h3>Grounding Totem</h3>"
+            '<p class="small">Across the whole log, trash included. A spell counts as eaten '
+            "when the enemy's cast landed on the totem instead of a player. One totem can eat "
+            "two if the second is cast before it dies. The second table lists only spells a "
+            "totem ate at least once.</p>"
+            + table(
+                ["Shaman", "Role", "Dropped", "Ate a spell", "Spells eaten", "What"],
+                rows,
+            )
+            + (table(["Spell", "Enemy casts", "Eaten", "Not eaten"], spells) if spells else "")
         )
 
     def section_deaths(self) -> str:

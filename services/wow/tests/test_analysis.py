@@ -17,6 +17,7 @@ from analysis import (
     debuff_windows,
     elixir_group,
     gear_audit,
+    grounding_drops,
     haste_cuts,
     id_filter,
     incomplete_notes,
@@ -302,6 +303,40 @@ def test_clip_keeps_only_the_parts_inside_windows():
 )
 def test_elixir_group(label, group):
     assert elixir_group(label) == group
+
+
+class TestGroundingDrops:
+    def drop(self, t, instance=1, **kw):
+        return {"type": "summon", "timestamp": t, "sourceID": 7, "targetID": 60, "fight": 1} | {
+            "targetInstance": instance,
+            **kw,
+        }
+
+    def cast(self, t, instance=1, **kw):
+        return {"type": "cast", "timestamp": t, "targetID": 60, "fight": 1, "abilityGameID": 9} | {
+            "targetInstance": instance,
+            **kw,
+        }
+
+    def ate(self, summons, casts):
+        return [[e["timestamp"] for e in d["ate"]] for d in grounding_drops(summons, casts)]
+
+    def test_matches_each_cast_to_its_totem(self):
+        summons = [self.drop(200, 2), self.drop(100, 1), self.drop(300, 3)]
+        casts = [self.cast(110, 1), self.cast(120, 1), self.cast(210, 2)]
+        assert self.ate(summons, casts) == [[110, 120], [210], []]
+
+    def test_reused_instance_goes_to_the_latest_drop(self):
+        assert self.ate([self.drop(100), self.drop(200)], [self.cast(210)]) == [[], [210]]
+
+    def test_ignores_other_targets_unfinished_casts_and_other_fights(self):
+        casts = [
+            self.cast(110, targetID=1),
+            self.cast(110, type="begincast"),
+            self.cast(110, fight=2),
+            self.cast(90),
+        ]
+        assert self.ate([self.drop(100)], casts) == [[]]
 
 
 class TestTotemIntervals:

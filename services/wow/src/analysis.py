@@ -190,6 +190,12 @@ def short_name(name: str) -> str:
     return re.sub(r"^(Flask|Elixir) of (the )?|\s*Elixir$", "", name)
 
 
+def spell_name(name: str) -> str:
+    """The name without the "(Rank 5)" Warcraft Logs adds to some spells: everything here
+    matches on plain names, and which ranks get the suffix has changed before."""
+    return re.sub(r"\s*\(Rank \d+\)$", "", name)
+
+
 def classify_buff(gid: int, name: str) -> tuple[str, str] | None:
     """(category, label) for a consumable buff, or None."""
     if gid in FLASKS or name.startswith("Flask of"):
@@ -393,6 +399,40 @@ TOTEM_RECALL = "Totemic Recall"
 TOTEM_CALL = "Totemic Call"
 
 
+# Eats spells instead of buffing anyone, so it is measured by what it ate, not uptime.
+GROUNDING = "Grounding Totem"
+
+
+def grounding_drops(summons: Iterable[Event], casts: Iterable[Event]) -> list[dict[str, Any]]:
+    """Each Grounding Totem dropped, with the enemy casts it ate. A redirected spell is
+    logged as cast at the totem itself; one totem can eat a second before it dies.
+    `casts` may include casts at other targets, which are ignored."""
+
+    def unit(e: Event) -> tuple:
+        return e.get("fight"), e.get("targetID"), e.get("targetInstance", 0)
+
+    drops: list[dict[str, Any]] = []
+    for e in sorted(summons, key=lambda e: e["timestamp"]):
+        if e.get("type") == "summon":
+            drops.append(
+                {
+                    "pid": e["sourceID"],
+                    "fight": e.get("fight"),
+                    "t": e["timestamp"],
+                    "unit": unit(e),
+                    "ate": [],
+                }
+            )
+    for e in casts:
+        if e.get("type") != "cast":
+            continue
+        # Instance numbers can repeat, so take the latest totem dropped before the cast.
+        mine = [d for d in drops if d["unit"] == unit(e) and d["t"] <= e["timestamp"]]
+        if mine:
+            mine[-1]["ate"].append(e)
+    return drops
+
+
 def _close_totem(
     out: defaultdict[tuple[int, str], list[Interval]],
     pid: int,
@@ -485,7 +525,7 @@ def death_rows(
                 "t": t,
                 "at": (t - fight["startTime"]) / 1000,
                 "nth": dead_so_far[fight["id"]],
-                "killing_blow": (d.get("killingBlow") or {}).get("name", "Unknown"),
+                "killing_blow": spell_name((d.get("killingBlow") or {}).get("name", "Unknown")),
                 "source": sources[0].get("name", "?"),
                 "window": d.get("deathWindow", 0) / 1000,
                 "overkill": d.get("overkill", 0),

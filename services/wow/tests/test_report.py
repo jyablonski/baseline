@@ -73,6 +73,33 @@ def test_consumable_uptime_and_counts(report):
     assert {p: len(f) for p, f in report.snapshot_fights.items()} == {1: 2, 3: 1}
 
 
+def test_ranked_spell_names_match_like_plain_ones(raid, report):
+    rep = raid["meta"]["reportData"]["report"]
+    for a in rep["masterData"]["abilities"]:
+        a["name"] += " (Rank 5)"
+    for a in raid["buffs"]["reportData"]["report"]["table"]["data"]["auras"]:
+        a["name"] += " (Rank 2)"
+    ranked = Report(FakeClient(raid), "ABC123", TZ)
+    ranked.load()
+    assert ranked.debuffs and ranked.wf_procs
+    now = datetime(2025, 12, 7, 3, 0, tzinfo=UTC)
+    assert ranked.render(now) == report.render(now)
+
+
+def test_elixir_missing_from_every_snapshot_has_no_uptime(raid):
+    snapshots = raid["events"]["CombatantInfo"]
+    snapshots[0]["auras"] = [{"ability": 11405, "name": "Elixir of Giants"}]
+    r = Report(FakeClient(raid), "ABC123", TZ)
+    r.load()
+    assert "Giants" not in r.unsnapped
+    assert "Greater Mageblood" in r.unsnapped
+    assert ">100%<" in r.elixir_td(1, {"Giants"})
+    assert ">seen<" in r.elixir_td(2, {"Greater Mageblood"})
+    both = r.elixir_td(1, {"Giants", "Greater Mageblood"})
+    assert ">100%<" in both and "uptime is unknown" in both
+    assert "snapshots leave out" in r.section_consumables()
+
+
 def test_deaths_statuses(report):
     statuses = [(d["pid"], d["status"]) for d in report.deaths]
     # The dungeon death (fight 3) is dropped; the third death on a 4-player wipe is the wipe.
@@ -197,6 +224,43 @@ def test_totems_section(raid):
     assert 'title="Rage Winterchill 93%, Anetheron 0%">56%' in html
     assert 'title="Rage Winterchill 0%, Anetheron 30%">12%' in html
     assert 'href="#totems"' in r.render(datetime.now(UTC))
+
+
+def test_grounding_totem_tables(raid):
+    report = raid["meta"]["reportData"]["report"]
+    report["masterData"]["actors"] += [
+        {"id": 5, "name": "Totemz", "type": "Player", "subType": "Shaman", "petOwner": None},
+        {"id": 60, "name": "Grounding Totem", "type": "Pet", "subType": "Pet", "petOwner": 5},
+    ]
+    report["masterData"]["abilities"] += [
+        {"gameID": 8177, "name": "Grounding Totem"},
+        {"gameID": 777, "name": "Starsurge"},
+    ]
+    report["fights"][0]["friendlyPlayers"].append(5)
+    drop = {"type": "summon", "sourceID": 5, "targetID": 60, "abilityGameID": 8177}
+    raid["events"]["Summons"] = [
+        {**drop, "timestamp": 110_000, "targetInstance": 1, "fight": 1},
+        {**drop, "timestamp": 90_000, "targetInstance": 1, "fight": 77},
+    ]
+    surge = {"type": "cast", "sourceID": 50, "abilityGameID": 777, "fight": 1}
+    raid["events"]["Casts"] += [
+        {**surge, "timestamp": 111_000, "targetID": 60, "targetInstance": 1},
+        {**surge, "timestamp": 130_000, "targetID": 1},
+        {**surge, "timestamp": 150_000, "targetID": 2},
+    ]
+    r = Report(FakeClient(raid), "ABC123", TZ)
+    r.load()
+    html = r.section_totems()
+    assert "<h3>Grounding Totem</h3>" in html
+    assert "Trash: 1 dropped, 0 eaten" in html
+    assert "Rage Winterchill: 1 dropped, 1 eaten" in html
+    assert "1 <span class='small'>50%</span>" in html
+    assert "Starsurge ×1" in html
+    spell_row = html[html.index("<td>Starsurge</td>") :]
+    # Three casts: one eaten, two not.
+    assert [spell_row.index(f">{n}</td>") for n in (3, 1, 2)] == sorted(
+        spell_row.index(f">{n}</td>") for n in (3, 1, 2)
+    )
 
 
 def test_totems_section_without_shamans(report):
