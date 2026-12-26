@@ -3,7 +3,7 @@
 # Native: `make build` / `docker compose build`. Both ISAs: `make build-multiarch`.
 services:
   postgres:
-    image: postgres:16.15-alpine
+    image: postgres:16.16-alpine
     env_file: .env
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
