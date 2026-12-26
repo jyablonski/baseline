@@ -1,11 +1,11 @@
-# syntax=docker/dockerfile:1.28.0
+# syntax=docker/dockerfile:1.29.0
 # Host-native by default (linux/amd64 or linux/arm64). python slim-bookworm and
 # ghcr.io/astral-sh/uv are multi-arch manifests — do not pin --platform.
 # One-shot: host cron runs `make prod-wow`, which writes HTML to a bind mount at
 # /out. No server, no port (docs/decisions/0017-wow-reports-are-static-files.md).
 
 FROM python:3.14.7-slim-bookworm AS builder
-COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /usr/local/bin/uv
 WORKDIR /app
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
