@@ -2,10 +2,14 @@ version: 2
 
 models:
   - name: fct_player_game_logs
-    description: Fact table of per-player per-game stats with dimension attributes.
+    description: >
+      Fact table of per-player per-game stats with dimension attributes. Holds
+      games missed as well as played: every box-score row, plus games a player
+      on the injury report sat out with no box-score row. Filter minutes > 0
+      for games played.
     config:
       meta:
-        grain: One row per player per game played.
+        grain: One row per player per game played, or missed with a box-score row or an injury listing.
     columns:
       - name: player_id
         description: Baseline player UUID.
@@ -30,9 +34,25 @@ models:
                 min_value: 0
                 max_value: 200
       - name: is_back_to_back
-        description: True when the player's previous logged game was the day before.
+        description: True when the player's team also played the day before, whether or not he did. Read from fct_games_schedule.
         data_tests:
           - dbt_expectations.expect_column_values_to_not_be_null
+      - name: in_box_score
+        description: True for a row in the scraped box score; false for a missed game added from the injury report.
+        data_tests:
+          - not_null
+      - name: injury_status
+        description: Status on that morning's injury report for a game the player sat out. Null when he played, or was not listed.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["Out", "Day To Day", "Out For Season", "Listed"]
+      - name: injury_detail
+        description: Body part from the same report; null when injury_status is, or when the note names none.
+      - name: season_game_number
+        description: Null for a game added from the injury report.
+      - name: career_game_number
+        description: Null for a game added from the injury report.
       - name: season_type
         description: Regular Season, PlayIn, Playoffs, or Cup, from the game; null when the game is missing from stg_games.
         data_tests:
@@ -58,3 +78,202 @@ models:
             min_value: 1
           config:
             severity: warn
+
+unit_tests:
+  - name: game_logs_add_missed_games_from_the_injury_report
+    description: >
+      T1 plays 12/26 and 12/27. Player 1 is inactive on 12/26 (added from the
+      report) and has an empty box-score row on 12/27, which is still a
+      back-to-back. Player 2 was listed but played, so he shows no injury.
+      Player 3 was traded to T3 and played for them on 12/26, so T1's stale
+      listing adds nothing. 12/29 has no box score yet, so nobody is missed.
+    model: fct_player_game_logs
+    given:
+      - input: ref('int_player_game_logs_enriched')
+        rows:
+          - {
+              player_id: "00000000-0000-4000-8000-00000000c002",
+              game_id: "00000000-0000-4000-8000-0000000d0001",
+              team_id: "00000000-0000-4000-8000-00000000a001",
+              game_date: 2026-12-26,
+              season: 2026-27,
+              minutes: 30,
+              matchup: T1 @ T2,
+              result: L,
+            }
+          - {
+              player_id: "00000000-0000-4000-8000-00000000c001",
+              game_id: "00000000-0000-4000-8000-0000000d0002",
+              team_id: "00000000-0000-4000-8000-00000000a001",
+              game_date: 2026-12-27,
+              season: 2026-27,
+              minutes: null,
+              matchup: T1 @ T2,
+              result: W,
+            }
+          - {
+              player_id: "00000000-0000-4000-8000-00000000c003",
+              game_id: "00000000-0000-4000-8000-0000000d0003",
+              team_id: "00000000-0000-4000-8000-00000000a003",
+              game_date: 2026-12-26,
+              season: 2026-27,
+              minutes: 25,
+              matchup: T3 vs. T2,
+              result: W,
+            }
+      - input: ref('fct_game_injuries')
+        rows:
+          - {
+              player_id: "00000000-0000-4000-8000-00000000c001",
+              game_id: "00000000-0000-4000-8000-0000000d0001",
+              team_id: "00000000-0000-4000-8000-00000000a001",
+              side: away,
+              game_date: 2026-12-26,
+              injury_status: Out,
+              injury_detail: Calf,
+              played: false,
+            }
+          - {
+              player_id: "00000000-0000-4000-8000-00000000c002",
+              game_id: "00000000-0000-4000-8000-0000000d0001",
+              team_id: "00000000-0000-4000-8000-00000000a001",
+              side: away,
+              game_date: 2026-12-26,
+              injury_status: Day To Day,
+              injury_detail: Knee,
+              played: true,
+            }
+          - {
+              player_id: "00000000-0000-4000-8000-00000000c003",
+              game_id: "00000000-0000-4000-8000-0000000d0001",
+              team_id: "00000000-0000-4000-8000-00000000a001",
+              side: away,
+              game_date: 2026-12-26,
+              injury_status: Out,
+              injury_detail: Ankle,
+              played: false,
+            }
+          - {
+              player_id: "00000000-0000-4000-8000-00000000c001",
+              game_id: "00000000-0000-4000-8000-0000000d0002",
+              team_id: "00000000-0000-4000-8000-00000000a001",
+              side: away,
+              game_date: 2026-12-27,
+              injury_status: Day To Day,
+              injury_detail: Calf,
+              played: false,
+            }
+          - {
+              player_id: "00000000-0000-4000-8000-00000000c001",
+              game_id: "00000000-0000-4000-8000-0000000d0004",
+              team_id: "00000000-0000-4000-8000-00000000a001",
+              side: home,
+              game_date: 2026-12-29,
+              injury_status: Out,
+              injury_detail: Calf,
+              played: false,
+            }
+      - input: ref('fct_games_schedule')
+        rows:
+          - {
+              game_id: "00000000-0000-4000-8000-0000000d0001",
+              game_date: 2026-12-26,
+              season: 2026-27,
+              season_type: Regular Season,
+              home_team_id: "00000000-0000-4000-8000-00000000a002",
+              home_team_abbreviation: T2,
+              away_team_id: "00000000-0000-4000-8000-00000000a001",
+              away_team_abbreviation: T1,
+              home_score: 110,
+              away_score: 100,
+              home_is_back_to_back: false,
+              away_is_back_to_back: false,
+            }
+          - {
+              game_id: "00000000-0000-4000-8000-0000000d0002",
+              game_date: 2026-12-27,
+              season: 2026-27,
+              season_type: Regular Season,
+              home_team_id: "00000000-0000-4000-8000-00000000a002",
+              home_team_abbreviation: T2,
+              away_team_id: "00000000-0000-4000-8000-00000000a001",
+              away_team_abbreviation: T1,
+              home_score: 90,
+              away_score: 100,
+              home_is_back_to_back: true,
+              away_is_back_to_back: true,
+            }
+          - {
+              game_id: "00000000-0000-4000-8000-0000000d0003",
+              game_date: 2026-12-26,
+              season: 2026-27,
+              season_type: Regular Season,
+              home_team_id: "00000000-0000-4000-8000-00000000a003",
+              home_team_abbreviation: T3,
+              away_team_id: "00000000-0000-4000-8000-00000000a002",
+              away_team_abbreviation: T2,
+              home_score: 120,
+              away_score: 100,
+              home_is_back_to_back: false,
+              away_is_back_to_back: false,
+            }
+          - {
+              game_id: "00000000-0000-4000-8000-0000000d0004",
+              game_date: 2026-12-29,
+              season: 2026-27,
+              season_type: Regular Season,
+              home_team_id: "00000000-0000-4000-8000-00000000a001",
+              home_team_abbreviation: T1,
+              away_team_id: "00000000-0000-4000-8000-00000000a002",
+              away_team_abbreviation: T2,
+              home_score: 100,
+              away_score: 90,
+              home_is_back_to_back: false,
+              away_is_back_to_back: false,
+            }
+      - input: ref('stg_players')
+        rows: []
+      - input: ref('stg_teams')
+        rows: []
+    expect:
+      rows:
+        - {
+            player_id: "00000000-0000-4000-8000-00000000c001",
+            game_id: "00000000-0000-4000-8000-0000000d0001",
+            in_box_score: false,
+            is_back_to_back: false,
+            injury_status: Out,
+            injury_detail: Calf,
+            matchup: T1 @ T2,
+            result: L,
+          }
+        - {
+            player_id: "00000000-0000-4000-8000-00000000c001",
+            game_id: "00000000-0000-4000-8000-0000000d0002",
+            in_box_score: true,
+            is_back_to_back: true,
+            injury_status: Day To Day,
+            injury_detail: Calf,
+            matchup: T1 @ T2,
+            result: W,
+          }
+        - {
+            player_id: "00000000-0000-4000-8000-00000000c002",
+            game_id: "00000000-0000-4000-8000-0000000d0001",
+            in_box_score: true,
+            is_back_to_back: false,
+            injury_status: null,
+            injury_detail: null,
+            matchup: T1 @ T2,
+            result: L,
+          }
+        - {
+            player_id: "00000000-0000-4000-8000-00000000c003",
+            game_id: "00000000-0000-4000-8000-0000000d0003",
+            in_box_score: true,
+            is_back_to_back: false,
+            injury_status: null,
+            injury_detail: null,
+            matchup: T3 vs. T2,
+            result: W,
+          }

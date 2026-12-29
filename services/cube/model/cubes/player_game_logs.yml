@@ -95,6 +95,16 @@ cubes:
         sql: is_back_to_back
         type: boolean
 
+      - name: injury_status
+        sql: injury_status
+        type: string
+        description: Injury report status (Out, Day To Day, Out For Season, Listed) for a game the player sat out; null when he played or was not listed
+
+      - name: injury_detail
+        sql: injury_detail
+        type: string
+        description: Body part from the same injury report
+
       - name: season_type
         sql: season_type
         type: string
@@ -111,13 +121,18 @@ cubes:
         description: Game-level MVP score, the box score scaled up 20% in a win and down 20% in a loss
 
     measures:
+      # Rows include games missed, so counts and averages keep to those with minutes.
       - name: games_played
         sql: game_id
         type: count_distinct
+        filters:
+          - sql: "{CUBE}.minutes > 0"
 
       - name: avg_points
         sql: points
         type: avg
+        filters:
+          - sql: "{CUBE}.minutes > 0"
 
       - name: avg_mvp_game_score
         sql: mvp_game_score
@@ -126,10 +141,14 @@ cubes:
       - name: avg_rebounds
         sql: rebounds
         type: avg
+        filters:
+          - sql: "{CUBE}.minutes > 0"
 
       - name: avg_assists
         sql: assists
         type: avg
+        filters:
+          - sql: "{CUBE}.minutes > 0"
 
       - name: back_to_back_games
         sql: game_id
@@ -153,26 +172,28 @@ cubes:
         sql: points
         type: avg
         filters:
-          - sql: "{CUBE}.is_back_to_back = true"
+          - sql: "{CUBE}.is_back_to_back = true AND {CUBE}.minutes > 0"
 
       - name: avg_points_non_b2b
         sql: points
         type: avg
         filters:
-          - sql: "{CUBE}.is_back_to_back = false"
+          - sql: "{CUBE}.is_back_to_back = false AND {CUBE}.minutes > 0"
 
       - name: teams_played
         sql: team_id
         type: count_distinct
+        filters:
+          - sql: "{CUBE}.minutes > 0"
 
       - name: wins
         sql: game_id
         type: count_distinct
         filters:
-          - sql: "{CUBE}.result = 'W'"
+          - sql: "{CUBE}.result = 'W' AND {CUBE}.minutes > 0"
 
       - name: losses
         sql: game_id
         type: count_distinct
         filters:
-          - sql: "{CUBE}.result = 'L'"
+          - sql: "{CUBE}.result = 'L' AND {CUBE}.minutes > 0"

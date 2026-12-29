@@ -12,7 +12,7 @@ Terms that mean something specific here, and where they live in code. When the p
 | Final                      | A finished game. Most marts and every grade read only these                                                     | `status = 'Final'`; `fct_team_game_results` holds Finals only |
 | Scheduled                  | A game not yet Final, including one in progress                                                                 | `status = 'Scheduled'`                                        |
 | Game date                  | The Eastern calendar date of the tip. The account time zone moves only the displayed tip time                   | `game_date`; `start_time_et`                                  |
-| Back-to-back (B2B)         | The second night of two games on consecutive days, for one team or one player                                   | `is_back_to_back`, `*_is_back_to_back`                        |
+| Back-to-back (B2B)         | The second night of two games on consecutive days, for a team and so its players                                | `is_back_to_back`, `*_is_back_to_back`                        |
 | DNP                        | A game log with no minutes. Not a game played: it counts toward no average                                      | `minutes > 0` filters                                         |
 
 ## Player value

@@ -17,7 +17,7 @@ notability as (
 ),
 
 player_game_logs as (
-    select * from {{ ref('fct_player_game_logs') }}
+    select * from {{ ref('int_player_game_logs_enriched') }}
 ),
 
 todays as (

@@ -105,6 +105,8 @@ PLAYER_GAME_LOG_DIMENSIONS = [
     "player_game_logs.season",
     "player_game_logs.season_type",
     "player_game_logs.mvp_game_score",
+    "player_game_logs.injury_status",
+    "player_game_logs.injury_detail",
 ]
 
 TEAM_DIMENSIONS = [

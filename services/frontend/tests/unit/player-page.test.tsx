@@ -432,6 +432,23 @@ describe("player page details", () => {
     expect(screen.getByTestId("player-injury")).not.toHaveTextContent("Sprained");
   });
 
+  it("says why a game was missed, and DNP when he was not on the injury report", async () => {
+    const missed = { ...LOG_ROW, minutes: null, points: null, mvp_game_score: null };
+    getPlayerGameLog.mockResolvedValue({
+      data: [
+        { ...missed, game_id: "game-3", injury_status: "Out", injury_detail: "Calf" },
+        { ...missed, game_id: "game-2", injury_status: "Out For Season", injury_detail: null },
+        { ...missed, minutes: 0 },
+      ],
+      meta: { total: 3, limit: 25, offset: 0 },
+    });
+    renderPlayer();
+    const [hurt, noDetail, benched] = (await screen.findAllByRole("row")).slice(1);
+    expect(within(hurt).getByText("Out · Calf")).toHaveAttribute("colspan", "9");
+    expect(within(noDetail).getByText("Out For Season")).toBeInTheDocument();
+    expect(within(benched).getByText("DNP")).toBeInTheDocument();
+  });
+
   it("reads a drop on the second night in red, and leaves it out without both averages", async () => {
     overrides.b2b = { avg_pts_b2b: 22.1, avg_pts_non_b2b: 26.3 };
     getPlayerGameLog.mockResolvedValue({

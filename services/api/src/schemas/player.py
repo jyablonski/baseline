@@ -93,6 +93,10 @@ class GameLogEntry(BaseModel):
     season_type: str | None = None
     mvp_game_score: float | None = None
     is_back_to_back: bool
+    # That morning's injury report for a game the player sat out; null when he
+    # played or was not listed.
+    injury_status: str | None = None
+    injury_detail: str | None = None
 
 
 class BackToBackStats(BaseModel):

@@ -60,6 +60,57 @@ def test_get_player_and_game_log(integration_client) -> None:
 
 
 @pytest.mark.integration
+def test_game_log_shows_missed_games_with_the_injury(integration_client, postgres_engine) -> None:
+    """Curry sits out GAME_TWO, the second night of a back-to-back."""
+    with postgres_engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                INSERT INTO gold.fct_player_game_logs (
+                    player_id, game_id, team_id, game_date, season, location,
+                    opponent_abbreviation, result, season_type, is_back_to_back,
+                    in_box_score, injury_status, injury_detail
+                ) VALUES (
+                    :player_id, :game_id, :team_id, '2024-10-23', '2024-25', 'home',
+                    'LAC', 'L', 'Regular Season', TRUE, FALSE, 'Out', 'Calf'
+                )
+                """
+            ),
+            {"player_id": PLAYER_CURRY, "game_id": GAME_TWO, "team_id": TEAM_GSW},
+        )
+    try:
+        logs = integration_client.get(f"/api/v1/players/{PLAYER_CURRY}/game-log").json()
+        b2b = integration_client.get(f"/api/v1/players/{PLAYER_CURRY}/back-to-backs").json()
+        meetings = integration_client.get(
+            "/api/v1/players/compare/head-to-head",
+            params={"ids": f"{PLAYER_KAWHI},{PLAYER_CURRY}"},
+        ).json()
+    finally:
+        with postgres_engine.begin() as conn:
+            conn.execute(
+                text(
+                    "DELETE FROM gold.fct_player_game_logs "
+                    "WHERE player_id = :player_id AND game_id = :game_id"
+                ),
+                {"player_id": PLAYER_CURRY, "game_id": GAME_TWO},
+            )
+
+    assert logs["meta"]["total"] == 3
+    latest, missed, _ = logs["data"]
+    assert (latest["points"], latest["injury_status"]) == (29, None)
+    assert (missed["points"], missed["injury_status"], missed["injury_detail"]) == (
+        None,
+        "Out",
+        "Calf",
+    )
+    assert b2b["data"]["total_back_to_backs"] == 1
+    assert b2b["data"]["games_played_in_b2b"] == 0
+    assert b2b["data"]["games_sat_in_b2b"] == 1
+    # He was not on the floor, so it is not a meeting with Kawhi.
+    assert meetings["data"]["games_played"] == 2
+
+
+@pytest.mark.integration
 def test_player_back_to_backs(integration_client) -> None:
     response = integration_client.get(
         f"/api/v1/players/{PLAYER_KAWHI}/back-to-backs",

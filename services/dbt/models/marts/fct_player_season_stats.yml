@@ -3,7 +3,8 @@ version: 2
 models:
   - name: fct_player_season_stats
     description: >
-      Per-player per-season averages from loaded game logs (PPG / RPG / APG).
+      Per-player per-season averages over games played (PPG / RPG / APG). A
+      player with only DNPs has no row.
       Grain is player_id x season. games_played is the qualifier column; this
       mart does not apply a league-minimum filter.
     config:
@@ -20,8 +21,8 @@ models:
           - not_null
       - name: games_played
         description: >
-          Count of loaded logs for that player × season (regular season,
-          play-in, and playoffs). Same ceiling as
+          Games with minutes for that player × season (regular season, Cup
+          final, play-in, and playoffs). Same ceiling as
           int_player_game_logs_enriched.season_game_number: 82 is not the
           max; a deep playoff run can exceed 100 (~112 theoretical).
         data_tests:
@@ -30,7 +31,7 @@ models:
                 min_value: 1
                 max_value: 120
       - name: ppg
-        description: Average points per loaded game log, rounded to one decimal.
+        description: Average points per game played, rounded to one decimal.
         data_tests:
           - dbt_expectations.expect_column_values_to_be_between:
               arguments:
@@ -47,3 +48,49 @@ models:
             min_value: 1
           config:
             severity: warn
+
+unit_tests:
+  - name: season_stats_count_only_games_played
+    description: Neither kind of DNP (null minutes, or a literal 0) is a game played or part of an average.
+    model: fct_player_season_stats
+    given:
+      - input: ref('int_player_game_logs_enriched')
+        rows:
+          - {
+              player_id: "00000000-0000-4000-8000-00000000c001",
+              season: 2026-27,
+              game_date: 2026-11-01,
+              minutes: 30,
+              points: 20,
+              rebounds: 4,
+              assists: 6,
+            }
+          - {
+              player_id: "00000000-0000-4000-8000-00000000c001",
+              season: 2026-27,
+              game_date: 2026-11-03,
+              minutes: null,
+              points: null,
+              rebounds: null,
+              assists: null,
+            }
+          - {
+              player_id: "00000000-0000-4000-8000-00000000c001",
+              season: 2026-27,
+              game_date: 2026-11-05,
+              minutes: 0,
+              points: 0,
+              rebounds: 0,
+              assists: 0,
+            }
+    expect:
+      rows:
+        - {
+            player_id: "00000000-0000-4000-8000-00000000c001",
+            season: 2026-27,
+            games_played: 1,
+            last_game_date: 2026-11-01,
+            ppg: 20.0,
+            rpg: 4.0,
+            apg: 6.0,
+          }

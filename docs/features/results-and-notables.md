@@ -59,7 +59,7 @@ Settled picks come from the visitor's pick sheet, already loaded through the pic
 
 ## Gotchas
 
-- A postponed game keeps its date and never goes Final, so its original day keeps listing it as "Awaiting final" (the TODO in `services/scraper/src/queries/catch_up.py`).
+- A postponed game keeps its date until Basketball-Reference lists a new one ([0020](../decisions/0020-moved-games-keep-their-row.md)) and never goes Final on the old one, so its original day keeps listing it as "Awaiting final" (the TODO in `services/scraper/src/queries/catch_up.py`).
 - A game without play-by-play has no flow, so it is missing from Comebacks, Closest games and Largest margins, and its `largest_lead_blown` is null.
 
 ## Out of scope

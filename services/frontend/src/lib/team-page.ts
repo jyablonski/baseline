@@ -188,3 +188,12 @@ export function nextGame(games: TeamSeasonGame[], today: string) {
 export function isOut(injury: Pick<PlayerInjury, "injury_status">) {
   return injury.injury_status === "Out" || injury.injury_status === "Out For Season";
 }
+
+/** "Out · Calf", or the status alone when the report names no body part. */
+export function injuryLabel(
+  injury: Pick<PlayerInjury, "injury_status"> & Partial<Pick<PlayerInjury, "injury_detail">>
+) {
+  return injury.injury_detail
+    ? `${injury.injury_status} · ${injury.injury_detail}`
+    : injury.injury_status;
+}

@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from notify import StepOutcome
 from pipeline import finish_run, record_source_runs, start_run
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 
 from db import get_session, upsert_rows
 from models import (
     Game,
     GameExternalId,
     GameOdds,
+    GamePrediction,
     PlayByPlay,
     Player,
     PlayerContract,
@@ -27,6 +28,7 @@ from models import (
     TransactionParticipant,
 )
 from queries import SELECT_SOURCE_RUNS_FOR_RUN
+from scrapers.games import _reconcile_moved_games, scrape_games
 
 TEAM_HOME = UUID("00000000-0000-4000-8000-000000000201")
 TEAM_AWAY = UUID("00000000-0000-4000-8000-000000000202")
@@ -1053,3 +1055,130 @@ def test_incomplete_roster_scrape_leaves_active_players_alone(
     scrape_players(fetch_html=_roster_fetch(f"/teams/{second.bref_abbreviation}/"))
 
     assert _is_active(WAIVED_PLAYER) is True
+
+
+@pytest.fixture
+def moved_games(db_session_factory):
+    """Two teams with an empty schedule in a season no other test uses."""
+    season = "2031-32"
+    now = datetime.now(UTC)
+    with get_session() as session:
+        upsert_rows(session, Team, _teams(now), ["team_id"])
+
+    def add(day: date, **values) -> UUID:
+        with get_session() as session:
+            game = Game(
+                game_id=uuid4(),
+                season=season,
+                season_type="Regular Season",
+                game_date=day,
+                home_team_id=TEAM_HOME,
+                away_team_id=TEAM_AWAY,
+                **{"status": "Scheduled", **values},
+            )
+            session.add(game)
+            return game.game_id
+
+    def reconcile(*days: date) -> dict[UUID, date]:
+        with get_session() as session:
+            _reconcile_moved_games(session, season, [(day, TEAM_HOME, TEAM_AWAY) for day in days])
+        with get_session() as session:
+            rows = session.execute(
+                select(Game.game_id, Game.game_date).where(Game.season == season)
+            ).all()
+            return {row.game_id: row.game_date for row in rows}
+
+    yield add, reconcile
+    with get_session() as session:
+        ids = select(Game.game_id).where(Game.season == season)
+        for model in (GameOdds, GamePrediction, PlayByPlay, GameExternalId):
+            session.execute(delete(model).where(model.game_id.in_(ids)))
+        session.execute(delete(Game).where(Game.season == season))
+
+
+@pytest.mark.integration
+def test_a_moved_game_keeps_its_id_under_the_new_date(moved_games) -> None:
+    add, reconcile = moved_games
+    game_id = add(date(2031, 12, 3))
+    assert reconcile(date(2031, 12, 2)) == {game_id: date(2031, 12, 2)}
+
+
+@pytest.mark.integration
+def test_the_copy_a_moved_game_left_behind_is_deleted(moved_games) -> None:
+    add, reconcile = moved_games
+    played = add(date(2031, 12, 2), status="Final", home_score=120, away_score=109)
+    leftover = add(date(2031, 12, 3))
+    with get_session() as session:
+        session.add(
+            GamePrediction(
+                game_id=leftover,
+                as_of=datetime(2031, 12, 2, 12),
+                home_team_id=TEAM_HOME,
+                away_team_id=TEAM_AWAY,
+                model_name="elo",
+                model_version="elo-v1",
+                model_wp=0.8,
+            )
+        )
+    assert reconcile(date(2031, 12, 2)) == {played: date(2031, 12, 2)}
+
+
+@pytest.mark.integration
+def test_a_game_that_only_disappears_is_kept(moved_games) -> None:
+    """Postponed with no new date, or the page loaded short."""
+    add, reconcile = moved_games
+    postponed = add(date(2031, 12, 3))
+    other_meeting = add(date(2032, 2, 10))
+    kept = {postponed: date(2031, 12, 3), other_meeting: date(2032, 2, 10)}
+    assert reconcile(date(2032, 2, 10)) == kept
+    assert reconcile() == kept
+
+
+@pytest.mark.integration
+def test_moved_games_are_left_alone_when_the_new_dates_are_ambiguous(moved_games) -> None:
+    add, reconcile = moved_games
+    first, second = add(date(2031, 12, 3)), add(date(2032, 2, 10))
+    kept = {first: date(2031, 12, 3), second: date(2032, 2, 10)}
+    assert reconcile(date(2031, 12, 2)) == kept
+
+
+@pytest.mark.integration
+def test_an_unlisted_game_with_play_by_play_is_never_deleted(moved_games) -> None:
+    add, reconcile = moved_games
+    played = add(date(2031, 12, 2), status="Final", home_score=120, away_score=109)
+    unlisted = add(date(2031, 12, 3))
+    with get_session() as session:
+        session.add(
+            PlayByPlay(game_id=unlisted, season="2031-32", action_number=1, action_id=1, period=1)
+        )
+    assert reconcile(date(2031, 12, 2)) == {
+        played: date(2031, 12, 2),
+        unlisted: date(2031, 12, 3),
+    }
+
+
+@pytest.mark.integration
+def test_schedule_scrape_follows_a_moved_game(moved_games, monkeypatch) -> None:
+    add, _ = moved_games
+    game_id = add(date(2031, 12, 3))
+    teams = {"TST": TEAM_HOME, "AWY": TEAM_AWAY}
+    monkeypatch.setattr("scrapers.games.seed_team_catalog", lambda *_args, **_kwargs: 2)
+    monkeypatch.setattr("scrapers.games.resolve_team_id", lambda _session, code: teams[code])
+    page = """
+    <table id="schedule"><tbody><tr>
+      <td data-stat="date_game" csk="2031-12-02">Tue, Dec 2, 2031</td>
+      <td data-stat="visitor_team_name"><a href="/teams/AWY/2032.html">Test Away</a></td>
+      <td data-stat="visitor_pts">109</td>
+      <td data-stat="home_team_name"><a href="/teams/TST/2032.html">Test Home</a></td>
+      <td data-stat="home_pts">120</td>
+      <td data-stat="box_score_text"><a href="/boxscores/203112020TST.html">Box Score</a></td>
+    </tr></tbody></table>
+    """
+    assert scrape_games("2031-32", fetch_html=lambda _url: page) == 1
+    with get_session() as session:
+        games = session.execute(
+            select(Game.game_id, Game.game_date, Game.status, Game.home_score).where(
+                Game.season == "2031-32"
+            )
+        ).all()
+    assert [tuple(game) for game in games] == [(game_id, date(2031, 12, 2), "Final", 120)]

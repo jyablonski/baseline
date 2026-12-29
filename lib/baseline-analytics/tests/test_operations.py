@@ -566,6 +566,7 @@ def test_mvp_queries_and_season_types() -> None:
     log_dims = player_game_log_query(PLAYER_CURRY, "2025-26")["dimensions"]
     assert "player_game_logs.mvp_game_score" in log_dims
     assert "player_game_logs.season_type" in log_dims
+    assert "player_game_logs.injury_status" in log_dims
 
 
 @pytest.mark.unit

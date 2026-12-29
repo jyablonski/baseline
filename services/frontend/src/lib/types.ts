@@ -136,6 +136,9 @@ export type GameLogEntry = {
   season_type?: string | null;
   mvp_game_score?: number | null;
   is_back_to_back: boolean;
+  /** That morning's injury report for a game he sat out; null if he played or was not listed. */
+  injury_status?: InjuryStatus | null;
+  injury_detail?: string | null;
 };
 
 export type BackToBackStats = {

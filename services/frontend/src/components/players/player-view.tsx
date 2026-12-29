@@ -22,6 +22,7 @@ import {
   locationLabel,
 } from "@/lib/format";
 import { playerHref, slugifyName, withSeason } from "@/lib/nav";
+import { injuryLabel } from "@/lib/team-page";
 import type { GameLogEntry } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -470,9 +471,18 @@ function SortHead({
   );
 }
 
+/** Min through MVP, which a missed game spans with one label. */
+const STAT_COLUMNS = 9;
+
+function missedLabel(row: GameLogEntry) {
+  const { injury_status, injury_detail } = row;
+  return injury_status ? injuryLabel({ injury_status, injury_detail }) : "DNP";
+}
+
 function LogRow({ row }: { row: GameLogEntry }) {
   const win = row.result.toUpperCase().startsWith("W");
   const loss = row.result.toUpperCase().startsWith("L");
+  const played = (row.minutes ?? 0) > 0;
   return (
     <tr className={row.is_back_to_back ? "bg-row-b2b" : undefined}>
       <td className="tabular">{formatDate(row.game_date)}</td>
@@ -481,15 +491,23 @@ function LogRow({ row }: { row: GameLogEntry }) {
       <td className={cn("font-medium", win && "text-primary", loss && "text-destructive")}>
         {row.result || "—"}
       </td>
-      <td className="tabular text-right">{formatStat(row.minutes, 1)}</td>
-      <td className="tabular text-right">{formatNumber(row.points)}</td>
-      <td className="tabular text-right">{formatNumber(row.rebounds)}</td>
-      <td className="tabular text-right">{formatNumber(row.assists)}</td>
-      <td className="tabular text-right">{formatNumber(row.steals)}</td>
-      <td className="tabular text-right">{formatNumber(row.blocks)}</td>
-      <td className="tabular text-right">{formatNumber(row.turnovers)}</td>
-      <td className="tabular text-right">{formatSignedMargin(row.plus_minus)}</td>
-      <td className="tabular text-right">{formatStat(row.mvp_game_score)}</td>
+      {played ? (
+        <>
+          <td className="tabular text-right">{formatStat(row.minutes, 1)}</td>
+          <td className="tabular text-right">{formatNumber(row.points)}</td>
+          <td className="tabular text-right">{formatNumber(row.rebounds)}</td>
+          <td className="tabular text-right">{formatNumber(row.assists)}</td>
+          <td className="tabular text-right">{formatNumber(row.steals)}</td>
+          <td className="tabular text-right">{formatNumber(row.blocks)}</td>
+          <td className="tabular text-right">{formatNumber(row.turnovers)}</td>
+          <td className="tabular text-right">{formatSignedMargin(row.plus_minus)}</td>
+          <td className="tabular text-right">{formatStat(row.mvp_game_score)}</td>
+        </>
+      ) : (
+        <td colSpan={STAT_COLUMNS} className="text-center text-muted-foreground">
+          {missedLabel(row)}
+        </td>
+      )}
       <td className="text-muted-foreground">{row.is_back_to_back ? "B2B" : "—"}</td>
       <td>
         {row.game_id ? (

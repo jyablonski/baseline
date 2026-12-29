@@ -297,11 +297,18 @@ BACK_TO_BACK_STATS = text(
         AND coalesce(minutes, 0) = 0
         ) AS games_sat_in_b2b,
         round(
-            avg(points) FILTER (WHERE is_back_to_back)::numeric, 1
+            avg(points) FILTER (
+                WHERE
+                    is_back_to_back
+                    AND minutes > 0
+            )::numeric,
+            1
         ) AS avg_pts_b2b,
         round(
             avg(points) FILTER (
-                WHERE NOT coalesce(is_back_to_back, false)
+                WHERE
+                    NOT coalesce(is_back_to_back, false)
+                    AND minutes > 0
             )::numeric,
             1
         ) AS avg_pts_non_b2b
@@ -333,12 +340,15 @@ def list_game_logs_stmt(order_column: str, descending: bool):
             turnovers,
             plus_minus,
             mvp_game_score,
-            coalesce(is_back_to_back, false) AS is_back_to_back
+            coalesce(is_back_to_back, false) AS is_back_to_back,
+            injury_status,
+            injury_detail
         FROM gold.fct_player_game_logs
         WHERE {GAME_LOG_FILTERS}
         ORDER BY
         {order_column} {direction} NULLS LAST,
-        career_game_number DESC
+        game_date DESC,
+        game_id
         LIMIT :limit OFFSET :offset
         """
     )
@@ -354,7 +364,8 @@ PLAYERS_BY_IDS = text(
     """
 ).bindparams(bindparam("player_ids", expanding=True))
 
-# Opposite-team meetings only (same game_id, not teammates). Warehouse logs start 2010-11.
+# Opposite-team meetings both players appeared in (same game_id, not teammates);
+# the logs also hold games missed.
 HEAD_TO_HEAD_LOGS = text(
     """
     WITH left_logs AS (
@@ -363,7 +374,9 @@ HEAD_TO_HEAD_LOGS = text(
             game_id,
             team_id
         FROM gold.fct_player_game_logs
-        WHERE player_id = :player_a
+        WHERE
+            player_id = :player_a
+            AND minutes > 0
     ),
     right_logs AS (
         SELECT
@@ -371,7 +384,9 @@ HEAD_TO_HEAD_LOGS = text(
             game_id,
             team_id
         FROM gold.fct_player_game_logs
-        WHERE player_id = :player_b
+        WHERE
+            player_id = :player_b
+            AND minutes > 0
     ),
     opposed AS (
         SELECT left_logs.game_id
@@ -498,7 +513,9 @@ def compare_players_stmt(order_column: str):
                 player_id,
                 round(avg(plus_minus)::numeric, 1) AS career_avg_plus_minus
             FROM gold.fct_player_game_logs
-            WHERE player_id IN :player_ids
+            WHERE
+                player_id IN :player_ids
+                AND minutes > 0
             GROUP BY player_id
         ),
         {REGULAR_SEASON_MVP_CTES},

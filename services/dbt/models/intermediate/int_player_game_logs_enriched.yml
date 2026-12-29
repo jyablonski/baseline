@@ -2,7 +2,7 @@ version: 2
 
 models:
   - name: int_player_game_logs_enriched
-    description: Player game logs enriched with back-to-back flags and career/season game numbers.
+    description: Player game logs enriched with game scores and career/season game numbers.
     config:
       materialized: table
       indexes:
@@ -19,10 +19,6 @@ models:
         description: Baseline game UUID.
         data_tests:
           - not_null
-      - name: is_back_to_back
-        description: True when the player's previous logged game was the day before.
-        data_tests:
-          - dbt_expectations.expect_column_values_to_not_be_null
       - name: season_type
         description: From stg_games (Regular Season, PlayIn, Playoffs, Cup).
       - name: mvp_box_score

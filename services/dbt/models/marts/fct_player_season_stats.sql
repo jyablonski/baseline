@@ -1,5 +1,7 @@
+-- Games played: a log with no minutes is a DNP.
 with player_game_logs as (
     select * from {{ ref('int_player_game_logs_enriched') }}
+    where minutes > 0
 )
 
 select
