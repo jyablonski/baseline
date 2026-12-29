@@ -15,6 +15,8 @@ staged_players as (
 
 player_game_logs as (
     select * from {{ ref('fct_player_game_logs') }}
+    -- An injury report can still list a traded player under his old team.
+    where in_box_score
 ),
 
 -- A team run is a stretch of consecutive games for one team: a new run starts

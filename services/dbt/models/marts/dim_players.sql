@@ -2,8 +2,10 @@ with players as (
     select * from {{ ref('stg_players') }}
 ),
 
+-- Games played: a log with no minutes is a DNP.
 player_game_logs as (
     select * from {{ ref('int_player_game_logs_enriched') }}
+    where minutes > 0
 ),
 
 matched_contracts as (

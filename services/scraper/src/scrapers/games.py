@@ -4,24 +4,36 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable
-from datetime import date, datetime, time
+from collections.abc import Callable, Sequence
+from datetime import date, datetime, time, timedelta
 from typing import Any
 from urllib.parse import urljoin
+from uuid import UUID
 
 from bs4 import BeautifulSoup, Comment, Tag
 from identity import (
     BREF_PROVIDER,
+    ESPN_PROVIDER,
     IdentityResolutionError,
     awaiting_bref,
     resolve_game,
     resolve_team_id,
     seed_team_catalog,
 )
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.orm import Session
 
 from db import get_session
-from models import Game, PlayerGameLog, Team
+from models import (
+    Game,
+    GameBroadcast,
+    GameExternalId,
+    GameOdds,
+    GamePrediction,
+    PlayByPlay,
+    PlayerGameLog,
+    Team,
+)
 from scrapers import (
     BREF_BASE_URL,
     bref_get,
@@ -32,6 +44,9 @@ from scrapers import (
 )
 
 logger = logging.getLogger(__name__)
+
+# How near a listed game must be to be the new date of one that left the schedule.
+MOVED_GAME_MAX_DAYS = 7
 
 
 def schedule_url(season: str) -> str:
@@ -258,6 +273,76 @@ def _season_schedule_url(season: str) -> str:
     return schedule_url(season)
 
 
+def _reconcile_moved_games(
+    session: Session, season: str, listed: Sequence[tuple[date, UUID, UUID]]
+) -> None:
+    """Follow games Basketball-Reference moved, given its (date, home, away) rows.
+
+    An unplayed game has no provider key, only its date and teams, so a moved one
+    looks new and its old date would stay Scheduled forever (docs/decisions/0020).
+    It acts only when the new date is listed: a game that just disappears, as in a
+    postponement with no date yet or a page that loaded short, is left alone.
+    """
+
+    def slot(game_date: date, home: UUID, away: UUID) -> tuple[date, frozenset[UUID]]:
+        return game_date, frozenset((home, away))
+
+    listed_slots = {slot(*row) for row in listed}
+    games = session.scalars(select(Game).where(Game.season == season)).all()
+    stored_slots = {slot(game.game_date, game.home_team_id, game.away_team_id) for game in games}
+    keyed = set(
+        session.scalars(
+            select(GameExternalId.game_id)
+            .join(Game, Game.game_id == GameExternalId.game_id)
+            .where(
+                Game.season == season,
+                GameExternalId.provider.in_((BREF_PROVIDER, ESPN_PROVIDER)),
+            )
+        )
+    )
+    stale: dict[tuple[UUID, UUID], list[Game]] = {}
+    for game in sorted(games, key=lambda game: game.game_date):
+        if (
+            not _is_final_status(game.status)
+            and game.game_id not in keyed
+            and slot(game.game_date, game.home_team_id, game.away_team_id) not in listed_slots
+        ):
+            stale.setdefault((game.home_team_id, game.away_team_id), []).append(game)
+
+    for (home, away), moved in stale.items():
+        dates = sorted({row[0] for row in listed if row[1:] == (home, away)})
+        new_dates = [day for day in dates if slot(day, home, away) not in stored_slots]
+        if len(new_dates) == len(moved):
+            for game, day in zip(moved, new_dates, strict=True):
+                logger.info("Game %s moved from %s to %s", game.game_id, game.game_date, day)
+                game.game_date = day
+            continue
+        if new_dates:
+            logger.warning("Cannot tell which of %s moved games went where", len(moved))
+            continue
+        for game in moved:
+            if any(abs(day - game.game_date) <= timedelta(MOVED_GAME_MAX_DAYS) for day in dates):
+                _delete_leftover_game(session, game)
+    session.flush()
+
+
+def _delete_leftover_game(session: Session, game: Game) -> None:
+    """Delete an unplayed game already stored under its new date.
+
+    A pick on it becomes void, as for any game that leaves the schedule.
+    """
+    for model in (PlayerGameLog, PlayByPlay):
+        if session.scalar(select(func.count()).where(model.game_id == game.game_id)):
+            logger.warning("Keeping unlisted game %s: it has %s", game.game_id, model.__tablename__)
+            return
+    logger.warning("Deleting game %s, left on %s after it moved", game.game_id, game.game_date)
+    for model in (GameOdds, GameBroadcast):
+        session.execute(update(model).where(model.game_id == game.game_id).values(game_id=None))
+    session.execute(delete(GamePrediction).where(GamePrediction.game_id == game.game_id))
+    session.execute(delete(GameExternalId).where(GameExternalId.game_id == game.game_id))
+    session.execute(delete(Game).where(Game.game_id == game.game_id))
+
+
 def scrape_games(season: str, *, fetch_html: Callable[[str], str] | None = None) -> int:
     url = _season_schedule_url(season)
     fetch = fetch_html or bref_get
@@ -284,12 +369,18 @@ def scrape_games(season: str, *, fetch_html: Callable[[str], str] | None = None)
     written = 0
     with get_session() as session:
         seed_team_catalog(session, scraped_at=stamp)
+        resolved: list[tuple[dict[str, Any], UUID, UUID]] = []
         for record in records:
             home_team_id = resolve_team_id(session, record["home_bref_abbreviation"])
             away_team_id = resolve_team_id(session, record["away_bref_abbreviation"])
             if home_team_id is None or away_team_id is None:
                 logger.error("Skipping game with unresolved team: %s", record)
                 continue
+            resolved.append((record, home_team_id, away_team_id))
+        _reconcile_moved_games(
+            session, season, [(record["game_date"], home, away) for record, home, away in resolved]
+        )
+        for record, home_team_id, away_team_id in resolved:
             try:
                 resolve_game(
                     session,

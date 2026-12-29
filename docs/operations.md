@@ -53,7 +53,7 @@ BRef sometimes posts last night's scores, box scores, or play-by-play after the 
 
 The daily refresh picks box scores and play-by-play separately, so a game whose box score arrived without play-by-play still gets its play-by-play on a later run.
 
-Postponed games are not handled yet: a postponed game keeps its date and never gets a score, so it reads as pending all day and shows up in the end-of-window alert. The TODO is in `services/scraper/src/queries/catch_up.py`, to be resolved once a postponement on BRef shows how it appears on the schedule page.
+A game Basketball-Reference moves to a listed date is moved with it on the next schedule scrape ([0020](decisions/0020-moved-games-keep-their-row.md)). Postponed games with no new date are not handled yet: one keeps its date and never gets a score, so it reads as pending all day and shows up in the end-of-window alert. The TODO is in `services/scraper/src/queries/catch_up.py`, to be resolved once a postponement on BRef shows how it appears on the schedule page.
 
 ## Optional keys
 

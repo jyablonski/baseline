@@ -30,7 +30,7 @@ Every model declares what one row means, twice, and the two must agree:
   description: …
   config:
     meta:
-      grain: One row per player per game played.
+      grain: One row per player per game played or missed.
   data_tests:
     - dbt_expectations.expect_compound_columns_to_be_unique:
         arguments:
@@ -66,7 +66,7 @@ Both are enforced by the repo's dbt-score rules (the `dbt_score_rules/` package)
 Defaults in `dbt_project.yml`: staging + intermediate → `view`, marts → `table`. Override per model when the default costs real time.
 
 - **Keep the view** for thin projections (every `stg_*` model, `int_player_contracts_matched`, `int_player_injuries_matched`). A view over a pure column list is free — Postgres inlines it and scans the source once. Fan-out alone is not a reason to materialize: `stg_teams` has eight consumers and 30 rows.
-- **Move to `table`** when a model does real work (window functions, joins, regex) **and** has more than one downstream consumer. A view recomputes that work once per consumer. `int_play_by_play_scoring` (4 window functions, read by `fct_play_by_play_scoring` and `fct_game_flow`) and `int_player_game_logs_enriched` (4 window functions, read by three marts) are the current cases.
+- **Move to `table`** when a model does real work (window functions, joins, regex) **and** has more than one downstream consumer. A view recomputes that work once per consumer. `int_play_by_play_scoring` (4 window functions, read by `fct_play_by_play_scoring` and `fct_game_flow`) and `int_player_game_logs_enriched` (2 window functions and a join, read by several marts) are the current cases.
 - **Move to `incremental`** when a full rebuild is expensive relative to the daily delta. Only `int_play_by_play_events` qualifies today: ~30 regex operations per row across the whole play-by-play history, ~132s to rebuild for one evening's games. Watermark on `scraped_at` with `delete+insert` on `game_id`, so a re-scraped game replaces its rows wholesale.
 - **Incremental models need `--full-refresh` when their logic changes.** `dbt build --select int_play_by_play_events+ --full-refresh`. Editing the regexes and running a plain `dbt build` silently leaves every previously-built row on the old logic. `make prod-dbt` and `scripts/oracle-reset-and-backfill.sh` already pass `--full-refresh` because both exist for exactly that case; the daily `scripts/refresh-daily.sh` deliberately does not.
 - **Incremental models do not propagate deletes.** A row removed from `source` stays in the model until a `--full-refresh`. Relevant only for corrections and resets, not the daily append.

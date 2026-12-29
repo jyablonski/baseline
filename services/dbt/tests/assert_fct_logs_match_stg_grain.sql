@@ -1,10 +1,12 @@
--- Fact player game logs must preserve staging grain (one row per player/game).
+-- Box-score rows must preserve staging grain (one row per player/game); games
+-- added from the injury report are extra.
 with stg_counts as (
     select count(*) as row_count from {{ ref('stg_player_game_logs') }}
 ),
 
 fct_counts as (
     select count(*) as row_count from {{ ref('fct_player_game_logs') }}
+    where in_box_score
 )
 
 select 1 as failure

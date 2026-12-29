@@ -181,6 +181,7 @@ def test_scrape_games_resolves_canonical_identity(monkeypatch: pytest.MonkeyPatc
     resolved: list[dict] = []
     monkeypatch.setattr("scrapers.games.get_session", lambda: _session(session))
     monkeypatch.setattr("scrapers.games.seed_team_catalog", lambda *args, **kwargs: 30)
+    monkeypatch.setattr("scrapers.games._reconcile_moved_games", lambda *args: None)
     monkeypatch.setattr("scrapers.games.resolve_team_id", lambda _session, code: team_ids[code])
     monkeypatch.setattr(
         "scrapers.games.resolve_game", lambda _session, **kwargs: resolved.append(kwargs) or uuid4()
@@ -202,6 +203,7 @@ def test_scrape_games_fetches_monthly_pages_and_deduplicates(
     session = MagicMock()
     monkeypatch.setattr("scrapers.games.get_session", lambda: _session(session))
     monkeypatch.setattr("scrapers.games.seed_team_catalog", lambda *args, **kwargs: 30)
+    monkeypatch.setattr("scrapers.games._reconcile_moved_games", lambda *args: None)
     team_ids = {"GSW": uuid4(), "LAL": uuid4()}
     monkeypatch.setattr("scrapers.games.resolve_team_id", lambda _session, code: team_ids[code])
     monkeypatch.setattr("scrapers.games.resolve_game", lambda *args, **kwargs: uuid4())

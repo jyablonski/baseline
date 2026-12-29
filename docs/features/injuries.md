@@ -24,7 +24,7 @@ related:
 
 - **Game page:** before the final, both teams' report for that game in the Before tip-off panel, from that morning's snapshot.
 - **`/games`:** an Injuries column on today and later days that reads "3 listed" when a key player is Out or Day To Day (red when one is Out, grey otherwise) and opens both teams' report; other games show `—`, since nearly every game has someone listed.
-- **Player page:** an injury badge while the player is listed.
+- **Player page:** an injury badge while the player is listed, and the report's status on each game log row they missed ([players.md](players.md)).
 - **Team page:** the injury report on Overview, and a badge on the Roster tab counting players ruled out.
 - There is no injuries page.
 

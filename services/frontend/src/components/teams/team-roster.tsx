@@ -4,7 +4,7 @@ import { ColumnHelp } from "@/components/column-help";
 import { EmptyState } from "@/components/query-state";
 import { formatSignedMargin, formatStat } from "@/lib/format";
 import { playerHref } from "@/lib/nav";
-import { isOut } from "@/lib/team-page";
+import { injuryLabel, isOut } from "@/lib/team-page";
 import type { PlayerInjury, RosterPlayer } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -126,9 +126,7 @@ export function TeamRoster({
                       injury && isOut(injury) ? "text-destructive" : "text-ink-3"
                     )}
                   >
-                    {injury
-                      ? `${injury.injury_status}${injury.injury_detail ? ` · ${injury.injury_detail}` : ""}`
-                      : "Active"}
+                    {injury ? injuryLabel(injury) : "Active"}
                   </td>
                 </tr>
               );

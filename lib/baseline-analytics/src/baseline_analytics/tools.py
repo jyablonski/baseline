@@ -252,7 +252,9 @@ TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "get_player_game_log",
         "Game-by-game box scores for a player. Omitting season uses the current season. "
-        "Includes season_type and mvp_game_score (the game-level MVP score; null for a DNP).",
+        "Includes season_type and mvp_game_score (the game-level MVP score; null for a DNP). "
+        "Games missed are listed with null stats; injury_status and injury_detail say why when "
+        "the player was on that morning's injury report.",
         {"player_id": _STRING, "season": _STRING},
         _game_log,
         required=("player_id",),

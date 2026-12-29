@@ -56,7 +56,7 @@ The **Schedule & results** view of `/games` ("Games" in the nav), one day at a t
 
 ## Invariants
 
-- **One back-to-back definition.** The schedule and game endpoints serve the columns as they are, and `GET /api/v1/teams/{id}/season-games` reads the flag from the team's side. It is not `fct_player_game_logs.is_back_to_back`, which is per player.
+- **One back-to-back definition.** The schedule and game endpoints serve the columns as they are, and `GET /api/v1/teams/{id}/season-games` reads the flag from the team's side. `fct_player_game_logs.is_back_to_back` reads the same columns for the player's team that night.
 - The schedule reads gold only.
 - Model and odds are labelled as estimates and market odds, never advice.
 - Days are Eastern dates; an account's time zone moves only the displayed tip time.
