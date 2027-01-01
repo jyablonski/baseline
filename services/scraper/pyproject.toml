@@ -7,19 +7,19 @@ dependencies = [
     "psycopg2-binary==2.9.13",
     "python-dotenv==1.2.4",
     "tenacity==9.2.1",
-    "click==8.5.0",
-    "pydantic-settings==2.16.1",
+    "click==8.5.1",
+    "pydantic-settings==2.16.4",
     "requests==2.34.2",
     "beautifulsoup4==4.15.0",
     "praw==8.0.3",
-    "tzdata==2026.5",
+    "tzdata==2026.6",
 ]
 
 [dependency-groups]
 dev = [
     "pytest-cov==7.1.0",
     "pytest==9.2.0",
-    "testcontainers[postgres]==4.15.0",
+    "testcontainers[postgres]==4.16.0",
     "ty==0.0.92",
 ]
 
@@ -27,7 +27,7 @@ dev = [
 package = false
 
 [build-system]
-requires = ["hatchling==1.32.4"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]

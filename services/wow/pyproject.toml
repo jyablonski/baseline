@@ -6,7 +6,7 @@ requires-python = ">=3.14,<3.15"
 dependencies = [
     "requests==2.34.2",
     # zoneinfo data for WOW_TIMEZONE; slim images do not guarantee /usr/share/zoneinfo.
-    "tzdata==2026.5",
+    "tzdata==2026.6",
 ]
 
 [dependency-groups]
@@ -20,7 +20,7 @@ dev = [
 package = false
 
 [build-system]
-requires = ["hatchling==1.32.4"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
